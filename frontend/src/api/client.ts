@@ -1,6 +1,16 @@
 import axios from 'axios';
 
-const api = axios.create({ baseURL: '/api' });
+const rawApiUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+const baseURL = rawApiUrl
+  ? rawApiUrl.endsWith('/api')
+    ? rawApiUrl
+    : `${rawApiUrl}/api`
+  : '/api';
+
+const api = axios.create({
+  baseURL,
+  timeout: 65_000, // Accommodates Render free-tier cold start wake-up
+});
 
 // Reference
 export const fetchCountries = (search?: string) =>

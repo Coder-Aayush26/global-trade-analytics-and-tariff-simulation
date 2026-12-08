@@ -7,6 +7,9 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
   BarChart, Bar, AreaChart, Area,
 } from 'recharts';
+import {
+  DashboardIcon, InfoIcon, TrendIcon, ArrowUpRightIcon, ArrowDownLeftIcon, BoltIcon,
+} from '../components/Icons';
 
 const fmt = (n: number) => {
   if (Math.abs(n) >= 1e9) return (n / 1e9).toFixed(2) + 'B';
@@ -53,7 +56,7 @@ export default function Dashboard() {
   return (
     <div>
       <div className="page-header">
-        <h1>📊 Relational Trade Dashboard</h1>
+        <h1><DashboardIcon className="heading-icon" /> Relational Trade Dashboard</h1>
         <p>High-level macroeconomic trade overview, bilateral partner dependencies, and multi-year balance trends.</p>
       </div>
 
@@ -84,7 +87,8 @@ export default function Dashboard() {
 
       {!countryId && (
         <div className="alert alert-info">
-          ℹ️ Select a reporting country above to analyze historical trade parameters.
+          <InfoIcon className="alert-icon" style={{ color: 'var(--ember)' }} />
+          <span>Select a reporting country above to analyze historical trade parameters.</span>
         </div>
       )}
 
@@ -120,7 +124,10 @@ export default function Dashboard() {
       {balance?.length > 0 && (
         <div className="card">
           <div className="card-title">
-            <span>📈 Multi-Year Trade Balance Flow: {selectedCountryObj?.country_name || 'Selected Country'}</span>
+            <span className="title-with-icon">
+              <TrendIcon className="btn-icon" style={{ color: 'var(--ember)' }} />
+              Multi-Year Trade Balance Flow: {selectedCountryObj?.country_name || 'Selected Country'}
+            </span>
             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Source: UN Comtrade Observations</span>
           </div>
           <ResponsiveContainer width="100%" height={300}>
@@ -135,9 +142,9 @@ export default function Dashboard() {
                   <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.0} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#252a3a" />
-              <XAxis dataKey="period_year" stroke="#94a3b8" />
-              <YAxis tickFormatter={v => '$' + fmt(v)} stroke="#94a3b8" />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,170,90,0.1)" />
+              <XAxis dataKey="period_year" stroke="#9a8670" />
+              <YAxis tickFormatter={v => '$' + fmt(v)} stroke="#9a8670" />
               <Tooltip formatter={(v: any) => '$' + fmt(Number(v))} />
               <Legend />
               <Area type="monotone" dataKey="exports_usd" stroke="#10b981" strokeWidth={2.2} fill="url(#colorExports)" name="Exports (USD)" />
@@ -152,12 +159,17 @@ export default function Dashboard() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: '1.25rem' }}>
         {topExport?.length > 0 && (
           <div className="card">
-            <div className="card-title">🔼 Top 5 Export Destination Partners</div>
+            <div className="card-title">
+              <span className="title-with-icon">
+                <ArrowUpRightIcon className="btn-icon" style={{ color: 'var(--lime)' }} />
+                Top 5 Export Destination Partners
+              </span>
+            </div>
             <ResponsiveContainer width="100%" height={230}>
               <BarChart data={topExport} layout="vertical">
-                <CartesianGrid strokeDasharray="3 3" stroke="#252a3a" />
-                <XAxis type="number" tickFormatter={v => '$' + fmt(v)} stroke="#94a3b8" />
-                <YAxis type="category" dataKey="partner_country" width={110} tick={{ fontSize: 11, fill: '#cbd5e1' }} />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,170,90,0.1)" />
+                <XAxis type="number" tickFormatter={v => '$' + fmt(v)} stroke="#9a8670" />
+                <YAxis type="category" dataKey="partner_country" width={110} tick={{ fontSize: 11, fill: '#d9c8ad' }} />
                 <Tooltip formatter={(v: any) => '$' + fmt(Number(v))} />
                 <Bar dataKey="total_value_usd" fill="#10b981" radius={[0, 4, 4, 0]} name="Export Value" />
               </BarChart>
@@ -167,12 +179,17 @@ export default function Dashboard() {
 
         {topImport?.length > 0 && (
           <div className="card">
-            <div className="card-title">🔽 Top 5 Import Source Partners</div>
+            <div className="card-title">
+              <span className="title-with-icon">
+                <ArrowDownLeftIcon className="btn-icon" style={{ color: 'var(--saffron)' }} />
+                Top 5 Import Source Partners
+              </span>
+            </div>
             <ResponsiveContainer width="100%" height={230}>
               <BarChart data={topImport} layout="vertical">
-                <CartesianGrid strokeDasharray="3 3" stroke="#252a3a" />
-                <XAxis type="number" tickFormatter={v => '$' + fmt(v)} stroke="#94a3b8" />
-                <YAxis type="category" dataKey="partner_country" width={110} tick={{ fontSize: 11, fill: '#cbd5e1' }} />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,170,90,0.1)" />
+                <XAxis type="number" tickFormatter={v => '$' + fmt(v)} stroke="#9a8670" />
+                <YAxis type="category" dataKey="partner_country" width={110} tick={{ fontSize: 11, fill: '#d9c8ad' }} />
                 <Tooltip formatter={(v: any) => '$' + fmt(Number(v))} />
                 <Bar dataKey="total_value_usd" fill="#f59e0b" radius={[0, 4, 4, 0]} name="Import Value" />
               </BarChart>
@@ -185,13 +202,16 @@ export default function Dashboard() {
       {yoyGrowth && yoyGrowth.length > 0 && (
         <div className="card" style={{ marginTop: '1.25rem' }}>
           <div className="card-title">
-            <span>⚡ Stored Function: Year-over-Year Export Growth (<code>get_yoy_growth</code>)</span>
+            <span className="title-with-icon">
+              <BoltIcon className="btn-icon" style={{ color: 'var(--accent-purple)' }} />
+              <span>Stored Function: Year-over-Year Export Growth (<code>get_yoy_growth</code>)</span>
+            </span>
           </div>
           <ResponsiveContainer width="100%" height={220}>
             <BarChart data={yoyGrowth}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-              <XAxis dataKey="period_year" stroke="#94a3b8" />
-              <YAxis unit="%" stroke="#94a3b8" />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,170,90,0.1)" />
+              <XAxis dataKey="period_year" stroke="#9a8670" />
+              <YAxis unit="%" stroke="#9a8670" />
               <Tooltip formatter={(v: any) => Number(v).toFixed(2) + '%'} />
               <Bar dataKey="yoy_growth_pct" fill="#a855f7" radius={[4, 4, 0, 0]} name="YoY Export Growth %" />
             </BarChart>

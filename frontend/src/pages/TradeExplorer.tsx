@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchCountries, fetchProducts, fetchTrade } from '../api/client';
+import { TradeExplorerIcon, AlertIcon } from '../components/Icons';
 
 const fmt = (n: number) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
@@ -47,7 +48,7 @@ export default function TradeExplorer() {
   return (
     <div>
       <div className="page-header">
-        <h1>🔍 Bilateral Trade Explorer</h1>
+        <h1><TradeExplorerIcon className="heading-icon" /> Bilateral Trade Explorer</h1>
         <p>Query, filter, and inspect relational trade flow records across global reporting economies and product codes.</p>
       </div>
 
@@ -95,7 +96,7 @@ export default function TradeExplorer() {
             <input type="number" value={yearTo} onChange={e => setYearTo(e.target.value)} min="2000" max="2030" />
           </div>
           <button className="btn btn-primary" onClick={() => { setPage(1); setTriggered(true); }}>
-            🔍 Filter
+            <TradeExplorerIcon className="btn-icon" /> Filter
           </button>
         </div>
       </div>
@@ -109,7 +110,8 @@ export default function TradeExplorer() {
 
       {rows?.length === 0 && !isLoading && (
         <div className="alert alert-warn">
-          ⚠️ No bilateral trade observations found matching the selected filters.
+          <AlertIcon className="alert-icon" style={{ color: 'var(--saffron)' }} />
+          <span>No bilateral trade observations found matching the selected filters.</span>
         </div>
       )}
 

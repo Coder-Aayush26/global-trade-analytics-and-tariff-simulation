@@ -109,7 +109,7 @@ export default function InteractiveBackground() {
             dotAlpha = 0.06 + factor * 0.22;
           }
 
-          ctx.fillStyle = `rgba(99, 102, 241, ${dotAlpha})`;
+          ctx.fillStyle = `rgba(255, 170, 90, ${dotAlpha * 0.85})`;
           ctx.beginPath();
           ctx.arc(gx, gy, dotSize, 0, Math.PI * 2);
           ctx.fill();
@@ -143,7 +143,7 @@ export default function InteractiveBackground() {
           p.y += (p.baseY - p.y) * 0.05;
         }
 
-        ctx.fillStyle = `rgba(79, 70, 229, ${p.opacity})`;
+        ctx.fillStyle = `rgba(255, 106, 31, ${p.opacity * 0.85})`;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
         ctx.fill();

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -16,8 +16,27 @@ import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   BarChart, Bar,
 } from 'recharts';
-import { CountryMeta, getCountryMetadata, COUNTRY_METADATA } from '../components/worldMapData';
-import { fetchTradeBalance, fetchTopPartners, fetchTariffs } from '../api/client';
+import {
+  ApiCountry,
+  CountryMeta,
+  COUNTRY_METADATA,
+  buildDbEconomyList,
+  loadTopoCentroids,
+  resolveCountryMeta,
+} from '../components/worldMapData';
+import { fetchCountries, fetchTradeBalance, fetchTopPartners, fetchTariffs } from '../api/client';
+import {
+  WorldMapIcon,
+  CommandGlobeIcon,
+  TagIcon,
+  ArrowUpRightIcon,
+  ArrowDownLeftIcon,
+  SimulatorIcon,
+  TradeExplorerIcon,
+  TariffHistoryIcon,
+  TrendIcon,
+  InfoIcon,
+} from '../components/Icons';
 
 const TOPO_JSON_URL = '/countries-110m.json';
 
@@ -82,17 +101,60 @@ export default function WorldMap() {
   const [hoveredArc, setHoveredArc] = useState<TradeArc | null>(null);
   const [arcTooltipPos, setArcTooltipPos] = useState<{ x: number; y: number } | null>(null);
 
-  // List of seeded database countries
-  const seededCountries = useMemo(() => {
-    return Object.values(COUNTRY_METADATA).filter((c) => c.dbId !== undefined);
-  }, []);
+  // Live countries from PostgreSQL + Natural Earth centroids for all ~177 geometries
+  const { data: apiCountries } = useQuery<ApiCountry[]>({
+    queryKey: ['countries'],
+    queryFn: () => fetchCountries(),
+  });
+  const { data: topoCentroids } = useQuery({
+    queryKey: ['topoCentroids'],
+    queryFn: loadTopoCentroids,
+    staleTime: Infinity,
+  });
+
+  const { apiByIso3, apiByName } = useMemo(() => {
+    const byIso = new Map<string, ApiCountry>();
+    const byName = new Map<string, ApiCountry>();
+    apiCountries?.forEach((c) => {
+      byIso.set(c.iso3.toUpperCase(), c);
+      byName.set(c.country_name.trim().toLowerCase(), c);
+    });
+    return { apiByIso3: byIso, apiByName: byName };
+  }, [apiCountries]);
+
+  // Dynamic list of all economies stored in PostgreSQL
+  const seededCountries = useMemo(
+    () => buildDbEconomyList(apiCountries, topoCentroids),
+    [apiCountries, topoCentroids],
+  );
+
+  // Keep selectedCountry synchronized with live DB country_id & centroid once loaded
+  useEffect(() => {
+    if (!apiCountries?.length && !topoCentroids) return;
+    setSelectedCountry((prev) => {
+      const updated = resolveCountryMeta({
+        iso3: prev.iso3,
+        geoName: prev.name,
+        apiCountriesByIso3: apiByIso3,
+        apiCountriesByName: apiByName,
+        centroids: topoCentroids,
+      });
+      if (
+        updated.dbId === prev.dbId &&
+        updated.coordinates[0] === prev.coordinates[0] &&
+        updated.coordinates[1] === prev.coordinates[1]
+      ) {
+        return prev;
+      }
+      return updated;
+    });
+  }, [apiCountries, topoCentroids, apiByIso3, apiByName]);
 
   const filteredChips = useMemo(() => {
     if (!searchQuery) return seededCountries;
-    return Object.values(COUNTRY_METADATA).filter(
-      (c) =>
-        c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        c.iso3.toLowerCase().includes(searchQuery.toLowerCase())
+    const q = searchQuery.toLowerCase();
+    return seededCountries.filter(
+      (c) => c.name.toLowerCase().includes(q) || c.iso3.toLowerCase().includes(q)
     );
   }, [searchQuery, seededCountries]);
 
@@ -154,7 +216,13 @@ export default function WorldMap() {
 
     if (arcFilter === 'all' || arcFilter === 'export') {
       topExports?.forEach((p: any, idx: number) => {
-        const partnerMeta = getCountryMetadata(p.partner_country);
+        const partnerMeta = resolveCountryMeta({
+          iso3: p.partner_iso3,
+          geoName: p.partner_country,
+          apiCountriesByIso3: apiByIso3,
+          apiCountriesByName: apiByName,
+          centroids: topoCentroids,
+        });
         if (partnerMeta.coordinates) {
           const val = Number(p.total_value_usd);
           arcs.push({
@@ -176,7 +244,13 @@ export default function WorldMap() {
 
     if (arcFilter === 'all' || arcFilter === 'import') {
       topImports?.forEach((p: any, idx: number) => {
-        const partnerMeta = getCountryMetadata(p.partner_country);
+        const partnerMeta = resolveCountryMeta({
+          iso3: p.partner_iso3,
+          geoName: p.partner_country,
+          apiCountriesByIso3: apiByIso3,
+          apiCountriesByName: apiByName,
+          centroids: topoCentroids,
+        });
         if (partnerMeta.coordinates) {
           const val = Number(p.total_value_usd);
           arcs.push({
@@ -197,35 +271,35 @@ export default function WorldMap() {
     }
 
     return arcs;
-  }, [showArcs, isDbCountry, selectedCountry, topExports, topImports, arcFilter]);
+  }, [showArcs, isDbCountry, selectedCountry, topExports, topImports, arcFilter, apiByIso3, apiByName, topoCentroids]);
 
-  // Color resolver according to active choropleth layer (Light Theme Palette)
+  // Color resolver according to active choropleth layer (Ember Ledger Dark Palette)
   const getCountryFill = (meta: CountryMeta, isSelected: boolean) => {
-    if (isSelected) return '#f59e0b'; // Active selection: Vibrant Amber
+    if (isSelected) return '#ff6a1f';
 
     switch (mapLayer) {
       case 'balance':
-        if (meta.defaultBalanceStatus === 'surplus') return '#a7f3d0'; // Light Emerald
-        if (meta.defaultBalanceStatus === 'deficit') return '#fecaca'; // Light Rose
-        return '#f1f5f9';
+        if (meta.defaultBalanceStatus === 'surplus') return '#164e3a';
+        if (meta.defaultBalanceStatus === 'deficit') return '#5b1d2f';
+        return '#1d111a';
 
       case 'volume':
-        if (meta.volumeTier === 'mega') return '#7dd3fc'; // Sky
-        if (meta.volumeTier === 'high') return '#c7d2fe'; // Iris
-        if (meta.volumeTier === 'medium') return '#e2e8f0';
-        return '#f8fafc';
+        if (meta.volumeTier === 'mega') return '#7c2d12';
+        if (meta.volumeTier === 'high') return '#5b2149';
+        if (meta.volumeTier === 'medium') return '#331c2c';
+        return '#1d111a';
 
       case 'bloc':
-        if (meta.tradeBloc === 'USMCA') return '#bae6fd';
-        if (meta.tradeBloc === 'European Union') return '#c7d2fe';
-        if (meta.tradeBloc === 'RCEP' || meta.tradeBloc === 'ASEAN / RCEP') return '#fde68a';
-        if (meta.tradeBloc === 'Mercosur') return '#a7f3d0';
-        if (meta.tradeBloc?.includes('CPTPP')) return '#ddd6fe';
-        return '#e2e8f0';
+        if (meta.tradeBloc === 'USMCA') return '#1e3a5f';
+        if (meta.tradeBloc === 'European Union') return '#3b2454';
+        if (meta.tradeBloc === 'RCEP' || meta.tradeBloc === 'ASEAN / RCEP') return '#5c3b16';
+        if (meta.tradeBloc === 'Mercosur') return '#164e3a';
+        if (meta.tradeBloc?.includes('CPTPP')) return '#4c1d3d';
+        return '#1d111a';
 
       case 'scope':
       default:
-        return meta.dbId ? '#c7d2fe' : '#e2e8f0';
+        return meta.dbId ? '#3b2435' : '#1d111a';
     }
   };
 
@@ -246,7 +320,7 @@ export default function WorldMap() {
   return (
     <div>
       <div className="page-header">
-        <h1>🗺️ Accurate World Trade Cartography & Network Intelligence</h1>
+        <h1><WorldMapIcon className="heading-icon" /> Accurate World Trade Cartography & Network Intelligence</h1>
         <p>
           Standard Natural Earth projection displaying sovereign geographic borders. Click any country to query
           historical trade balances, bilateral trade partner dependencies, and statutory tariff policies.
@@ -311,7 +385,8 @@ export default function WorldMap() {
               onClick={() => setShowArcs(!showArcs)}
               title="Toggle Bilateral Trade Flow Network Arcs"
             >
-              {showArcs ? '🌐 Trade Arcs: ON' : '🌐 Trade Arcs: OFF'}
+              <CommandGlobeIcon className="btn-icon" />
+              {showArcs ? 'Trade Arcs: ON' : 'Trade Arcs: OFF'}
             </button>
 
             {/* Arc Filter Mode */}
@@ -331,8 +406,8 @@ export default function WorldMap() {
                 title="Filter Arc Flow Direction"
               >
                 <option value="all">Arcs: All (Exp & Imp)</option>
-                <option value="export">Arcs: Exports Only (🟢)</option>
-                <option value="import">Arcs: Imports Only (🟡)</option>
+                <option value="export">Arcs: Exports Only</option>
+                <option value="import">Arcs: Imports Only</option>
               </select>
             )}
 
@@ -361,12 +436,13 @@ export default function WorldMap() {
             {/* Hub Labels Toggle */}
             {showArcs && (
               <button
-                className={`btn btn-sm ${showHubLabels ? 'btn-secondary' : 'btn-outline'}`}
+                className={`btn btn-sm ${showHubLabels ? 'btn-primary' : 'btn-secondary'}`}
                 onClick={() => setShowHubLabels(!showHubLabels)}
                 title="Toggle Partner Badges on Map"
                 style={{ fontSize: '0.78rem' }}
               >
-                🏷️ {showHubLabels ? 'Labels: ON' : 'Labels: OFF'}
+                <TagIcon className="btn-icon" />
+                {showHubLabels ? 'Labels: ON' : 'Labels: OFF'}
               </button>
             )}
 
@@ -386,9 +462,9 @@ export default function WorldMap() {
               }}
               title="Cartographic Projection"
             >
-              <option value="geoOrthographic">🌍 3D Spherical Globe</option>
-              <option value="geoEqualEarth">🗺️ Equal Earth (2D)</option>
-              <option value="geoMercator">🧭 Mercator</option>
+              <option value="geoOrthographic">3D Spherical Globe</option>
+              <option value="geoEqualEarth">Equal Earth (2D)</option>
+              <option value="geoMercator">Mercator</option>
             </select>
 
             {/* Observation Year Selector */}
@@ -432,35 +508,35 @@ export default function WorldMap() {
             position: 'absolute',
             top: '4.8rem',
             right: '1.75rem',
-            background: 'rgba(255, 255, 255, 0.94)',
+            background: 'rgba(18, 10, 16, 0.9)',
             backdropFilter: 'blur(14px)',
             border: '1px solid var(--glass-border-light)',
-            borderRadius: '10px',
+            borderRadius: '12px',
             padding: '0.75rem 1rem',
             zIndex: 30,
             maxWidth: '240px',
-            boxShadow: '0 8px 24px rgba(15, 23, 42, 0.08)',
+            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.55)',
             pointerEvents: 'none',
           }}
         >
           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.08em' }}>
             Selected Economy HUD
           </div>
-          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
+          <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: '0.2rem' }}>
             {selectedCountry.flagEmoji} {selectedCountry.name}
           </div>
-          <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.15rem' }}>
+          <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
             ISO: {selectedCountry.iso3} · {selectedCountry.region}
           </div>
           {latestTrade && (
-            <div style={{ marginTop: '0.45rem', paddingTop: '0.45rem', borderTop: '1px solid #e2e8f0', fontSize: '0.78rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#334155' }}>
-                <span>Exports:</span> <b style={{ color: '#059669' }}>${fmt(Number(latestTrade.exports_usd))}</b>
+            <div style={{ marginTop: '0.45rem', paddingTop: '0.45rem', borderTop: '1px solid var(--glass-border)', fontSize: '0.78rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+                <span>Exports:</span> <b style={{ color: '#34d399' }}>${fmt(Number(latestTrade.exports_usd))}</b>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#334155', marginTop: '0.2rem' }}>
-                <span>Imports:</span> <b style={{ color: '#d97706' }}>${fmt(Number(latestTrade.imports_usd))}</b>
+              <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+                <span>Imports:</span> <b style={{ color: 'var(--saffron)' }}>${fmt(Number(latestTrade.imports_usd))}</b>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#334155', marginTop: '0.2rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
                 <span>Balance:</span>{' '}
                 <b className={Number(latestTrade.trade_balance_usd) >= 0 ? 'text-green' : 'text-red'}>
                   ${fmt(Number(latestTrade.trade_balance_usd))}
@@ -481,10 +557,10 @@ export default function WorldMap() {
           >
             <span>{hoveredCountry.flagEmoji} </span>
             <span>{hoveredCountry.name} </span>
-            <span style={{ color: '#94a3b8', fontSize: '0.78rem' }}>({hoveredCountry.iso3})</span>
+            <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>({hoveredCountry.iso3})</span>
             {hoveredCountry.dbId && (
               <span className="badge badge-green" style={{ marginLeft: '0.5rem', padding: '0.1rem 0.4rem', fontSize: '0.68rem' }}>
-                ✓ Relational Data Active
+                Relational Data Active
               </span>
             )}
           </div>
@@ -499,27 +575,39 @@ export default function WorldMap() {
               style={{ left: `${arcTooltipPos.x}px`, top: `${arcTooltipPos.y}px` }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.2rem' }}>
-                <span>{hoveredArc.flow === 'export' ? '🚢 Outbound Export Corridor' : '📦 Inbound Import Supply Corridor'}</span>
+                <span className="title-with-icon">
+                  {hoveredArc.flow === 'export' ? (
+                    <>
+                      <ArrowUpRightIcon className="btn-icon" style={{ color: 'var(--lime)' }} />
+                      Outbound Export Corridor
+                    </>
+                  ) : (
+                    <>
+                      <ArrowDownLeftIcon className="btn-icon" style={{ color: 'var(--saffron)' }} />
+                      Inbound Import Supply Corridor
+                    </>
+                  )}
+                </span>
                 <span
                   style={{
                     padding: '0.15rem 0.4rem',
                     borderRadius: '4px',
                     fontSize: '0.72rem',
-                    background: hoveredArc.flow === 'export' ? 'rgba(16, 185, 129, 0.25)' : 'rgba(245, 158, 11, 0.25)',
-                    color: hoveredArc.flow === 'export' ? '#34d399' : '#fbbf24',
-                    border: `1px solid ${hoveredArc.flow === 'export' ? '#10b981' : '#f59e0b'}`,
+                    background: hoveredArc.flow === 'export' ? 'rgba(200, 255, 58, 0.16)' : 'rgba(255, 194, 75, 0.18)',
+                    color: hoveredArc.flow === 'export' ? 'var(--lime)' : 'var(--saffron)',
+                    border: `1px solid ${hoveredArc.flow === 'export' ? 'rgba(200, 255, 58, 0.4)' : 'rgba(255, 194, 75, 0.4)'}`,
                   }}
                 >
                   Partner Rank #{hoveredArc.rank}
                 </span>
               </div>
-              <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#fff' }}>
+              <div style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                 {hoveredArc.flow === 'export'
-                  ? `${selectedCountry.flagEmoji} ${selectedCountry.name} ➔ ${hoveredArc.partnerEmoji} ${hoveredArc.partnerName}`
-                  : `${hoveredArc.partnerEmoji} ${hoveredArc.partnerName} ➔ ${selectedCountry.flagEmoji} ${selectedCountry.name}`}
+                  ? `${selectedCountry.flagEmoji} ${selectedCountry.name} → ${hoveredArc.partnerEmoji} ${hoveredArc.partnerName}`
+                  : `${hoveredArc.partnerEmoji} ${hoveredArc.partnerName} → ${selectedCountry.flagEmoji} ${selectedCountry.name}`}
               </div>
-              <div style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.25rem' }}>
-                Bilateral Trade Value: <b style={{ color: '#f8fafc' }}>${fmt(hoveredArc.value)} USD</b>
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                Bilateral Trade Value: <b style={{ color: 'var(--text-primary)' }}>${fmt(hoveredArc.value)} USD</b>
               </div>
             </div>
           )}
@@ -537,11 +625,11 @@ export default function WorldMap() {
             style={{ width: '100%', height: '100%', outline: 'none' }}
           >
             <defs>
-              {/* Photorealistic Ocean Depth Gradients */}
+              {/* Obsidian Ocean Depth Gradients */}
               <radialGradient id="ocean-depth" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="#f8fafc" />
-                <stop offset="65%" stopColor="#e2e8f0" />
-                <stop offset="100%" stopColor="#cbd5e1" />
+                <stop offset="0%" stopColor="#1d1019" />
+                <stop offset="65%" stopColor="#130911" />
+                <stop offset="100%" stopColor="#0b0509" />
               </radialGradient>
               {/* Photon Bloom Glow for Laser Arcs */}
               <filter id="arc-glow" x="-20%" y="-20%" width="140%" height="140%">
@@ -568,9 +656,9 @@ export default function WorldMap() {
                 cy={225}
                 r={242}
                 fill="none"
-                stroke="#38bdf8"
+                stroke="#ff6a1f"
                 strokeWidth={3}
-                opacity={0.35}
+                opacity={0.42}
                 filter="url(#halo-glow)"
                 pointerEvents="none"
               />
@@ -588,18 +676,28 @@ export default function WorldMap() {
               }}
             >
               <Sphere
-                stroke="#94a3b8"
+                stroke="rgba(255, 170, 90, 0.25)"
                 strokeWidth={projection === 'geoOrthographic' ? 0.9 : 0.5}
                 id="sphere"
-                fill={projection === 'geoOrthographic' ? 'url(#ocean-depth)' : 'rgba(240, 249, 255, 0.4)'}
+                fill={projection === 'geoOrthographic' ? 'url(#ocean-depth)' : '#120911'}
               />
-              <Graticule stroke="#cbd5e1" strokeWidth={0.5} step={[30, 30]} opacity={0.7} />
+              <Graticule stroke="rgba(255, 170, 90, 0.08)" strokeWidth={0.5} step={[30, 30]} opacity={0.85} />
               <Geographies geography={TOPO_JSON_URL}>
                 {({ geographies }) =>
                   geographies.map((geo) => {
                     const countryName = geo.properties.name;
-                    const meta = getCountryMetadata(countryName);
-                    const isSelected = selectedCountry?.name === meta.name;
+                    const meta = resolveCountryMeta({
+                      geoName: countryName,
+                      geoNumericId: geo.id,
+                      apiCountriesByIso3: apiByIso3,
+                      apiCountriesByName: apiByName,
+                      centroids: topoCentroids,
+                    });
+                    const isSelected =
+                      selectedCountry?.iso3 === meta.iso3 &&
+                      (countryName === 'N. Cyprus' || countryName === 'Somaliland'
+                        ? selectedCountry.name === countryName
+                        : true);
                     const isDb = Boolean(meta.dbId);
 
                     return (
@@ -622,12 +720,12 @@ export default function WorldMap() {
                         fill={getCountryFill(meta, isSelected)}
                         stroke={
                           isSelected
-                            ? '#ffffff'
+                            ? '#ffc24b'
                             : isDb
-                            ? '#4f46e5'
-                            : '#94a3b8'
+                            ? 'rgba(255, 158, 122, 0.55)'
+                            : 'rgba(255, 170, 90, 0.16)'
                         }
-                        strokeWidth={isSelected ? 2.0 : isDb ? 1.0 : 0.6}
+                        strokeWidth={isSelected ? 1.8 : isDb ? 0.9 : 0.5}
                         style={{
                           outline: 'none',
                           cursor: 'pointer',
@@ -645,7 +743,7 @@ export default function WorldMap() {
                 <Line
                   key={`arc-glow-${arc.id}`}
                   coordinates={arc.points}
-                  stroke={arc.flow === 'export' ? '#10b981' : '#f59e0b'}
+                  stroke={arc.flow === 'export' ? '#c8ff3a' : '#ffc24b'}
                   strokeWidth={arc.strokeWidth + 3.2}
                   strokeLinecap="round"
                   className="trade-arc-glow"
@@ -683,10 +781,10 @@ export default function WorldMap() {
                     coordinates={arc.points}
                     stroke={
                       isSelectedArc
-                        ? '#0284c7'
+                        ? '#ff6a1f'
                         : arc.flow === 'export'
-                        ? '#059669'
-                        : '#d97706'
+                        ? '#c8ff3a'
+                        : '#ffc24b'
                     }
                     strokeWidth={isSelectedArc ? arc.strokeWidth + 1.4 : arc.strokeWidth}
                     className={animClass}
@@ -705,13 +803,13 @@ export default function WorldMap() {
                     <circle
                       r={4}
                       fill="none"
-                      stroke={isExp ? '#10b981' : '#f59e0b'}
+                      stroke={isExp ? '#c8ff3a' : '#ffc24b'}
                       className="radar-hub-ring"
                     />
                     <circle
                       r={3.8}
-                      fill={isExp ? '#10b981' : '#f59e0b'}
-                      stroke="#ffffff"
+                      fill={isExp ? '#c8ff3a' : '#ffc24b'}
+                      stroke="#0a0709"
                       strokeWidth={1.2}
                     />
                     {showHubLabels && (
@@ -730,17 +828,17 @@ export default function WorldMap() {
               {/* 4. Origin Selected Country Hub with Multi-Tier Sonar Rings */}
               {selectedCountry.coordinates && (
                 <Marker coordinates={selectedCountry.coordinates}>
-                  <circle r={6} fill="none" stroke="#0284c7" className="selected-hub-ring" />
-                  <circle r={6.5} fill="#0284c7" stroke="#ffffff" strokeWidth={2} />
-                  <circle r={2.5} fill="#ffffff" />
+                  <circle r={6} fill="none" stroke="#ff6a1f" className="selected-hub-ring" />
+                  <circle r={6.5} fill="#ff6a1f" stroke="#0a0709" strokeWidth={2} />
+                  <circle r={2.5} fill="#ffc24b" />
                   {showHubLabels && (
                     <text
                       y={-14}
                       textAnchor="middle"
                       className="hub-label-text"
-                      style={{ fontSize: '11px', fill: '#0369a1' }}
+                      style={{ fontSize: '11px', fill: '#ffc24b' }}
                     >
-                      📍 {selectedCountry.flagEmoji} {selectedCountry.iso3} (Origin)
+                      {selectedCountry.flagEmoji} {selectedCountry.iso3} (Origin)
                     </text>
                   )}
                 </Marker>
@@ -772,7 +870,7 @@ export default function WorldMap() {
             </div>
             <input
               type="text"
-              placeholder="🔍 Search economy..."
+              placeholder="Search economy..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               style={{
@@ -782,16 +880,16 @@ export default function WorldMap() {
                 background: 'var(--bg-input)',
                 border: '1px solid var(--glass-border-light)',
                 borderRadius: '6px',
-                color: '#fff',
+                color: 'var(--text-primary)',
                 outline: 'none',
               }}
             />
           </div>
-          <div className="country-chips-grid">
+          <div className="country-chips-grid" style={{ maxHeight: '148px', overflowY: 'auto', paddingRight: '0.25rem' }}>
             {filteredChips.map((c) => (
               <button
-                key={c.name}
-                className={`country-chip ${selectedCountry?.name === c.name ? 'active' : ''}`}
+                key={c.iso3 + '-' + c.name}
+                className={`country-chip ${selectedCountry?.iso3 === c.iso3 ? 'active' : ''}`}
                 onClick={() => setSelectedCountry(c)}
               >
                 <span>{c.flagEmoji}</span>
@@ -827,7 +925,7 @@ export default function WorldMap() {
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
                 <span style={{ fontSize: '2.5rem' }}>{selectedCountry.flagEmoji}</span>
                 <div>
-                  <h2 style={{ fontSize: '1.75rem', fontWeight: 800, color: '#ffffff', letterSpacing: '-0.02em' }}>
+                  <h2 style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
                     {selectedCountry.name}
                   </h2>
                   <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginTop: '0.3rem', flexWrap: 'wrap' }}>
@@ -850,13 +948,13 @@ export default function WorldMap() {
             {/* Quick Actions */}
             <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
               <button className="btn btn-primary" onClick={() => navigate('/simulator')}>
-                ⚡ Simulate Tariff Policy
+                <SimulatorIcon className="btn-icon" /> Simulate Tariff Policy
               </button>
               <button className="btn btn-secondary" onClick={() => navigate('/trade')}>
-                🔍 Bilateral Trades
+                <TradeExplorerIcon className="btn-icon" /> Bilateral Trades
               </button>
               <button className="btn btn-secondary" onClick={() => navigate('/tariffs')}>
-                📋 Tariff Schedules
+                <TariffHistoryIcon className="btn-icon" /> Tariff Schedules
               </button>
             </div>
           </div>
@@ -907,7 +1005,10 @@ export default function WorldMap() {
                   {balanceData && balanceData.length > 0 && (
                     <div className="card" style={{ background: 'var(--bg-surface)' }}>
                       <div className="card-title">
-                        <span>📈 Multi-Year Trade Trajectory: {selectedCountry.name} (2020–{selectedYear})</span>
+                        <span className="title-with-icon">
+                          <TrendIcon className="btn-icon" style={{ color: 'var(--ember)' }} />
+                          Multi-Year Trade Trajectory: {selectedCountry.name} (2020–{selectedYear})
+                        </span>
                         <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Source: UN Comtrade / WITS</span>
                       </div>
                       <ResponsiveContainer width="100%" height={260}>
@@ -922,9 +1023,9 @@ export default function WorldMap() {
                               <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.0} />
                             </linearGradient>
                           </defs>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#252a3a" />
-                          <XAxis dataKey="period_year" stroke="#94a3b8" />
-                          <YAxis tickFormatter={(v) => '$' + fmt(v)} stroke="#94a3b8" />
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,170,90,0.1)" />
+                          <XAxis dataKey="period_year" stroke="#9a8670" />
+                          <YAxis tickFormatter={(v) => '$' + fmt(v)} stroke="#9a8670" />
                           <Tooltip formatter={(v: any) => '$' + fmt(Number(v))} />
                           <Area
                             type="monotone"
@@ -958,17 +1059,22 @@ export default function WorldMap() {
                   >
                     {/* Top Export Destinations */}
                     <div className="card" style={{ background: 'var(--bg-surface)', marginBottom: 0 }}>
-                      <div className="card-title">🔼 Top 5 Export Destination Partners (Year {selectedYear})</div>
+                      <div className="card-title">
+                        <span className="title-with-icon">
+                          <ArrowUpRightIcon className="btn-icon" style={{ color: 'var(--lime)' }} />
+                          Top 5 Export Destination Partners (Year {selectedYear})
+                        </span>
+                      </div>
                       {topExports && topExports.length > 0 ? (
                         <ResponsiveContainer width="100%" height={200}>
                           <BarChart data={topExports} layout="vertical">
-                            <CartesianGrid strokeDasharray="3 3" stroke="#252a3a" />
-                            <XAxis type="number" tickFormatter={(v) => '$' + fmt(v)} stroke="#94a3b8" />
+                            <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,170,90,0.1)" />
+                            <XAxis type="number" tickFormatter={(v) => '$' + fmt(v)} stroke="#9a8670" />
                             <YAxis
                               type="category"
                               dataKey="partner_country"
                               width={110}
-                              tick={{ fontSize: 11, fill: '#cbd5e1' }}
+                              tick={{ fontSize: 11, fill: '#d9c8ad' }}
                             />
                             <Tooltip formatter={(v: any) => '$' + fmt(Number(v))} />
                             <Bar dataKey="total_value_usd" fill="#10b981" radius={[0, 4, 4, 0]} name="Export Value" />
@@ -983,17 +1089,22 @@ export default function WorldMap() {
 
                     {/* Top Import Sources */}
                     <div className="card" style={{ background: 'var(--bg-surface)', marginBottom: 0 }}>
-                      <div className="card-title">🔽 Top 5 Import Source Partners (Year {selectedYear})</div>
+                      <div className="card-title">
+                        <span className="title-with-icon">
+                          <ArrowDownLeftIcon className="btn-icon" style={{ color: 'var(--saffron)' }} />
+                          Top 5 Import Source Partners (Year {selectedYear})
+                        </span>
+                      </div>
                       {topImports && topImports.length > 0 ? (
                         <ResponsiveContainer width="100%" height={200}>
                           <BarChart data={topImports} layout="vertical">
-                            <CartesianGrid strokeDasharray="3 3" stroke="#252a3a" />
-                            <XAxis type="number" tickFormatter={(v) => '$' + fmt(v)} stroke="#94a3b8" />
+                            <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,170,90,0.1)" />
+                            <XAxis type="number" tickFormatter={(v) => '$' + fmt(v)} stroke="#9a8670" />
                             <YAxis
                               type="category"
                               dataKey="partner_country"
                               width={110}
-                              tick={{ fontSize: 11, fill: '#cbd5e1' }}
+                              tick={{ fontSize: 11, fill: '#d9c8ad' }}
                             />
                             <Tooltip formatter={(v: any) => '$' + fmt(Number(v))} />
                             <Bar dataKey="total_value_usd" fill="#f59e0b" radius={[0, 4, 4, 0]} name="Import Value" />
@@ -1013,7 +1124,12 @@ export default function WorldMap() {
                       className="card"
                       style={{ background: 'var(--bg-surface)', marginTop: '1.25rem', marginBottom: 0 }}
                     >
-                      <div className="card-title">📜 Active Effective Tariff Policies for {selectedCountry.name}</div>
+                      <div className="card-title">
+                        <span className="title-with-icon">
+                          <TariffHistoryIcon className="btn-icon" style={{ color: 'var(--saffron)' }} />
+                          Active Effective Tariff Policies for {selectedCountry.name}
+                        </span>
+                      </div>
                       <div className="table-wrap">
                         <table>
                           <thead>
@@ -1066,9 +1182,12 @@ export default function WorldMap() {
             /* Non-seeded Sovereign Economy Profile */
             <div>
               <div className="alert alert-info" style={{ marginBottom: '1.25rem' }}>
-                ℹ️ <b>Sovereign Economy Profile:</b> {selectedCountry.name} is an active international trade actor in{' '}
-                {selectedCountry.region}. Bilateral trade observations for this market can be registered through the
-                ETL Ingestion Pipeline or dynamically simulated in the Tariff Simulator.
+                <InfoIcon className="alert-icon" style={{ color: 'var(--ember)' }} />
+                <span>
+                  <b>Sovereign Economy Profile:</b> {selectedCountry.name} is an active international trade actor in{' '}
+                  {selectedCountry.region}. Bilateral trade observations for this market can be registered through the
+                  ETL Ingestion Pipeline or dynamically simulated in the Tariff Simulator.
+                </span>
               </div>
               <div className="stat-grid">
                 <div className="stat-card">
@@ -1078,7 +1197,7 @@ export default function WorldMap() {
                 </div>
                 <div className="stat-card">
                   <div className="stat-label">Major Export Commodities</div>
-                  <div style={{ fontSize: '1.05rem', fontWeight: 600, color: '#ffffff', marginTop: '0.6rem' }}>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: '0.6rem' }}>
                     {selectedCountry.majorProducts}
                   </div>
                   <div className="stat-sub">Harmonized System Chapters</div>

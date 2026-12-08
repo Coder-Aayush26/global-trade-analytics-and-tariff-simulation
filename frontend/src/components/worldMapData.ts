@@ -1,8 +1,11 @@
+import { geoCentroid } from 'd3-geo';
+import { feature } from 'topojson-client';
+
 export interface CountryMeta {
   name: string;
   iso3: string;
   iso2: string;
-  dbId?: number; // 1-30 for relational database economies
+  dbId?: number; // Live PostgreSQL country_id (with static fallback for offline view)
   flagEmoji: string;
   region: string;
   incomeGroup: string;
@@ -12,6 +15,20 @@ export interface CountryMeta {
   tradeBloc?: string;
   defaultBalanceStatus?: 'surplus' | 'deficit';
   volumeTier?: 'mega' | 'high' | 'medium';
+}
+
+export interface ApiCountry {
+  country_id: number;
+  iso3: string;
+  iso2?: string | null;
+  country_name: string;
+  region?: string | null;
+  income_group?: string | null;
+}
+
+export interface TopoCentroids {
+  byIso3: Record<string, [number, number]>;
+  byName: Record<string, [number, number]>;
 }
 
 export const COUNTRY_METADATA: Record<string, CountryMeta> = {
@@ -468,27 +485,229 @@ export const COUNTRY_METADATA: Record<string, CountryMeta> = {
   },
 };
 
-// Helper: Resolve metadata for any TopoJSON country name
-export function getCountryMetadata(geoName: string): CountryMeta {
-  if (COUNTRY_METADATA[geoName]) {
-    return COUNTRY_METADATA[geoName];
-  }
-  // Alternate aliases
-  if (geoName === 'United States' || geoName === 'USA') return COUNTRY_METADATA['United States of America'];
-  if (geoName === 'Korea' || geoName === 'Dem. Rep. Korea' || geoName === 'Republic of Korea') return COUNTRY_METADATA['South Korea'];
-  if (geoName === 'Great Britain' || geoName === 'UK') return COUNTRY_METADATA['United Kingdom'];
-  if (geoName === 'UAE') return COUNTRY_METADATA['United Arab Emirates'];
+/** Convert a 2-letter ISO code into its regional-indicator flag emoji. */
+export function iso2ToFlagEmoji(iso2?: string | null): string {
+  if (!iso2) return '🌐';
+  const code = iso2.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(code)) return '🌐';
+  return String.fromCodePoint(
+    0x1f1e6 + (code.charCodeAt(0) - 65),
+    0x1f1e6 + (code.charCodeAt(1) - 65),
+  );
+}
 
-  // Default fallback
+/** ISO 3166-1 numeric -> [ISO3, ISO2] for all numbered territories in countries-110m.json. */
+export const ISO_NUMERIC_TO_ALPHA: Record<string, [string, string]> = {
+  '004': ['AFG', 'AF'], '008': ['ALB', 'AL'], '010': ['ATA', 'AQ'], '012': ['DZA', 'DZ'],
+  '024': ['AGO', 'AO'], '031': ['AZE', 'AZ'], '032': ['ARG', 'AR'], '036': ['AUS', 'AU'],
+  '040': ['AUT', 'AT'], '044': ['BHS', 'BS'], '050': ['BGD', 'BD'], '051': ['ARM', 'AM'],
+  '056': ['BEL', 'BE'], '064': ['BTN', 'BT'], '068': ['BOL', 'BO'], '070': ['BIH', 'BA'],
+  '072': ['BWA', 'BW'], '076': ['BRA', 'BR'], '084': ['BLZ', 'BZ'], '090': ['SLB', 'SB'],
+  '096': ['BRN', 'BN'], '100': ['BGR', 'BG'], '104': ['MMR', 'MM'], '108': ['BDI', 'BI'],
+  '112': ['BLR', 'BY'], '116': ['KHM', 'KH'], '120': ['CMR', 'CM'], '124': ['CAN', 'CA'],
+  '140': ['CAF', 'CF'], '144': ['LKA', 'LK'], '148': ['TCD', 'TD'], '152': ['CHL', 'CL'],
+  '156': ['CHN', 'CN'], '158': ['TWN', 'TW'], '170': ['COL', 'CO'], '178': ['COG', 'CG'],
+  '180': ['COD', 'CD'], '188': ['CRI', 'CR'], '191': ['HRV', 'HR'], '192': ['CUB', 'CU'],
+  '196': ['CYP', 'CY'], '203': ['CZE', 'CZ'], '204': ['BEN', 'BJ'], '208': ['DNK', 'DK'],
+  '214': ['DOM', 'DO'], '218': ['ECU', 'EC'], '222': ['SLV', 'SV'], '226': ['GNQ', 'GQ'],
+  '231': ['ETH', 'ET'], '232': ['ERI', 'ER'], '233': ['EST', 'EE'], '238': ['FLK', 'FK'],
+  '242': ['FJI', 'FJ'], '246': ['FIN', 'FI'], '250': ['FRA', 'FR'], '260': ['ATF', 'TF'],
+  '262': ['DJI', 'DJ'], '266': ['GAB', 'GA'], '268': ['GEO', 'GE'], '270': ['GMB', 'GM'],
+  '275': ['PSE', 'PS'], '276': ['DEU', 'DE'], '288': ['GHA', 'GH'], '300': ['GRC', 'GR'],
+  '304': ['GRL', 'GL'], '320': ['GTM', 'GT'], '324': ['GIN', 'GN'], '328': ['GUY', 'GY'],
+  '332': ['HTI', 'HT'], '340': ['HND', 'HN'], '348': ['HUN', 'HU'], '352': ['ISL', 'IS'],
+  '356': ['IND', 'IN'], '360': ['IDN', 'ID'], '364': ['IRN', 'IR'], '368': ['IRQ', 'IQ'],
+  '372': ['IRL', 'IE'], '376': ['ISR', 'IL'], '380': ['ITA', 'IT'], '384': ['CIV', 'CI'],
+  '388': ['JAM', 'JM'], '392': ['JPN', 'JP'], '398': ['KAZ', 'KZ'], '400': ['JOR', 'JO'],
+  '404': ['KEN', 'KE'], '408': ['PRK', 'KP'], '410': ['KOR', 'KR'], '414': ['KWT', 'KW'],
+  '417': ['KGZ', 'KG'], '418': ['LAO', 'LA'], '422': ['LBN', 'LB'], '426': ['LSO', 'LS'],
+  '428': ['LVA', 'LV'], '430': ['LBR', 'LR'], '434': ['LBY', 'LY'], '440': ['LTU', 'LT'],
+  '442': ['LUX', 'LU'], '450': ['MDG', 'MG'], '454': ['MWI', 'MW'], '458': ['MYS', 'MY'],
+  '466': ['MLI', 'ML'], '478': ['MRT', 'MR'], '484': ['MEX', 'MX'], '496': ['MNG', 'MN'],
+  '498': ['MDA', 'MD'], '499': ['MNE', 'ME'], '504': ['MAR', 'MA'], '508': ['MOZ', 'MZ'],
+  '512': ['OMN', 'OM'], '516': ['NAM', 'NA'], '524': ['NPL', 'NP'], '528': ['NLD', 'NL'],
+  '540': ['NCL', 'NC'], '548': ['VUT', 'VU'], '554': ['NZL', 'NZ'], '558': ['NIC', 'NI'],
+  '562': ['NER', 'NE'], '566': ['NGA', 'NG'], '578': ['NOR', 'NO'], '586': ['PAK', 'PK'],
+  '591': ['PAN', 'PA'], '598': ['PNG', 'PG'], '600': ['PRY', 'PY'], '604': ['PER', 'PE'],
+  '608': ['PHL', 'PH'], '616': ['POL', 'PL'], '620': ['PRT', 'PT'], '624': ['GNB', 'GW'],
+  '626': ['TLS', 'TL'], '630': ['PRI', 'PR'], '634': ['QAT', 'QA'], '642': ['ROU', 'RO'],
+  '643': ['RUS', 'RU'], '646': ['RWA', 'RW'], '682': ['SAU', 'SA'], '686': ['SEN', 'SN'],
+  '688': ['SRB', 'RS'], '694': ['SLE', 'SL'], '703': ['SVK', 'SK'], '704': ['VNM', 'VN'],
+  '705': ['SVN', 'SI'], '706': ['SOM', 'SO'], '710': ['ZAF', 'ZA'], '716': ['ZWE', 'ZW'],
+  '724': ['ESP', 'ES'], '728': ['SSD', 'SS'], '729': ['SDN', 'SD'], '732': ['ESH', 'EH'],
+  '740': ['SUR', 'SR'], '748': ['SWZ', 'SZ'], '752': ['SWE', 'SE'], '756': ['CHE', 'CH'],
+  '760': ['SYR', 'SY'], '762': ['TJK', 'TJ'], '764': ['THA', 'TH'], '768': ['TGO', 'TG'],
+  '780': ['TTO', 'TT'], '784': ['ARE', 'AE'], '788': ['TUN', 'TN'], '792': ['TUR', 'TR'],
+  '795': ['TKM', 'TM'], '800': ['UGA', 'UG'], '804': ['UKR', 'UA'], '807': ['MKD', 'MK'],
+  '818': ['EGY', 'EG'], '826': ['GBR', 'GB'], '834': ['TZA', 'TZ'], '840': ['USA', 'US'],
+  '854': ['BFA', 'BF'], '858': ['URY', 'UY'], '860': ['UZB', 'UZ'], '862': ['VEN', 'VE'],
+  '887': ['YEM', 'YE'], '894': ['ZMB', 'ZM'],
+};
+
+const SPECIAL_NAME_TO_ALPHA: Record<string, [string, string]> = {
+  'kosovo': ['XKX', 'XK'],
+  'somaliland': ['SOM', 'SO'],
+  'n. cyprus': ['CYP', 'CY'],
+  'united states': ['USA', 'US'],
+  'usa': ['USA', 'US'],
+  'korea': ['KOR', 'KR'],
+  'republic of korea': ['KOR', 'KR'],
+  'dem. rep. korea': ['PRK', 'KP'],
+  'great britain': ['GBR', 'GB'],
+  'uk': ['GBR', 'GB'],
+  'uae': ['ARE', 'AE'],
+  'tanzania': ['TZA', 'TZ'],
+  'turkiye': ['TUR', 'TR'],
+  'türkiye': ['TUR', 'TR'],
+  'russian federation': ['RUS', 'RU'],
+  'viet nam': ['VNM', 'VN'],
+  'czech republic': ['CZE', 'CZ'],
+  'egypt, arab rep.': ['EGY', 'EG'],
+  'iran, islamic rep.': ['IRN', 'IR'],
+  'korea, rep.': ['KOR', 'KR'],
+  'korea, dem. people’s rep.': ['PRK', 'KP'],
+  'turkiye ': ['TUR', 'TR'],
+};
+
+const CURATED_BY_ISO3: Record<string, CountryMeta> = Object.values(COUNTRY_METADATA).reduce(
+  (acc, item) => {
+    acc[item.iso3.toUpperCase()] = item;
+    return acc;
+  },
+  {} as Record<string, CountryMeta>,
+);
+
+let cachedCentroidsPromise: Promise<TopoCentroids> | null = null;
+
+/** Compute and cache geographic [lon, lat] centroids from Natural Earth TopoJSON. */
+export function loadTopoCentroids(): Promise<TopoCentroids> {
+  if (cachedCentroidsPromise) return cachedCentroidsPromise;
+  cachedCentroidsPromise = (async () => {
+    const topo: any = await fetch('/countries-110m.json').then(r => r.json());
+    const fc = feature(topo, topo.objects.countries) as any;
+    const byIso3: Record<string, [number, number]> = {};
+    const byName: Record<string, [number, number]> = {};
+
+    for (const g of fc.features || []) {
+      const c = geoCentroid(g) as [number, number];
+      if (!Number.isFinite(c?.[0]) || !Number.isFinite(c?.[1])) continue;
+      const name = String(g.properties?.name || '').trim();
+      const numId = g.id != null ? String(g.id).padStart(3, '0') : '';
+      if (name) byName[name.toLowerCase()] = c;
+      const alpha = ISO_NUMERIC_TO_ALPHA[numId] || SPECIAL_NAME_TO_ALPHA[name.toLowerCase()];
+      if (alpha) byIso3[alpha[0]] = c;
+    }
+    return { byIso3, byName };
+  })().catch(err => {
+    cachedCentroidsPromise = null;
+    throw err;
+  });
+  return cachedCentroidsPromise;
+}
+
+export interface ResolveCountryOptions {
+  geoName?: string;
+  geoNumericId?: string | number;
+  iso3?: string;
+  apiCountriesByIso3?: Map<string, ApiCountry>;
+  apiCountriesByName?: Map<string, ApiCountry>;
+  centroids?: TopoCentroids;
+}
+
+/** Resolve full metadata for any world territory, merging live PostgreSQL /api/countries rows. */
+export function resolveCountryMeta({
+  geoName = '',
+  geoNumericId,
+  iso3,
+  apiCountriesByIso3,
+  apiCountriesByName,
+  centroids,
+}: ResolveCountryOptions): CountryMeta {
+  const numKey = geoNumericId != null ? String(geoNumericId).padStart(3, '0') : '';
+  const nameKey = geoName.trim().toLowerCase();
+
+  let resolvedIso3 = (iso3 || '').trim().toUpperCase();
+  let resolvedIso2 = '';
+
+  if (!resolvedIso3 && numKey && ISO_NUMERIC_TO_ALPHA[numKey]) {
+    [resolvedIso3, resolvedIso2] = ISO_NUMERIC_TO_ALPHA[numKey];
+  }
+  if (!resolvedIso3 && nameKey && SPECIAL_NAME_TO_ALPHA[nameKey]) {
+    [resolvedIso3, resolvedIso2] = SPECIAL_NAME_TO_ALPHA[nameKey];
+  }
+
+  const curated =
+    (resolvedIso3 && CURATED_BY_ISO3[resolvedIso3]) ||
+    COUNTRY_METADATA[geoName] ||
+    (nameKey ? Object.values(COUNTRY_METADATA).find(c => c.name.toLowerCase() === nameKey) : undefined);
+
+  if (curated) {
+    resolvedIso3 = resolvedIso3 || curated.iso3;
+    resolvedIso2 = resolvedIso2 || curated.iso2;
+  }
+
+  const dbRow =
+    (resolvedIso3 && apiCountriesByIso3?.get(resolvedIso3)) ||
+    (nameKey ? apiCountriesByName?.get(nameKey) : undefined);
+
+  if (dbRow) {
+    resolvedIso3 = dbRow.iso3.toUpperCase();
+    resolvedIso2 = (dbRow.iso2 || resolvedIso2 || '').toUpperCase();
+  }
+
+  const hasLiveDb = Boolean(apiCountriesByIso3 && apiCountriesByIso3.size > 0);
+  const liveDbId = hasLiveDb ? dbRow?.country_id : curated?.dbId;
+
+  const finalIso3 = resolvedIso3 || geoName.slice(0, 3).toUpperCase();
+  const finalIso2 = resolvedIso2 || finalIso3.slice(0, 2);
+  const coords =
+    curated?.coordinates ||
+    centroids?.byIso3[finalIso3] ||
+    (nameKey ? centroids?.byName[nameKey] : undefined) ||
+    ([0, 20] as [number, number]);
+
   return {
-    name: geoName,
-    iso3: geoName.slice(0, 3).toUpperCase(),
-    iso2: geoName.slice(0, 2).toUpperCase(),
-    flagEmoji: '🌐',
-    region: 'Global Trading Partner',
-    incomeGroup: 'Developing / Emerging Market',
-    coordinates: [0, 20],
-    gdpEstimate: 'Sovereign Economy',
-    majorProducts: 'Bilateral Goods & Commodities',
+    name: curated?.name || dbRow?.country_name || geoName || finalIso3,
+    iso3: finalIso3,
+    iso2: finalIso2,
+    dbId: liveDbId,
+    flagEmoji: curated?.flagEmoji || iso2ToFlagEmoji(finalIso2),
+    region: dbRow?.region || curated?.region || 'Global Trading Partner',
+    incomeGroup: dbRow?.income_group || curated?.incomeGroup || 'Sovereign Economy',
+    coordinates: coords,
+    gdpEstimate: curated?.gdpEstimate,
+    majorProducts: curated?.majorProducts,
+    tradeBloc: curated?.tradeBloc,
+    defaultBalanceStatus: curated?.defaultBalanceStatus,
+    volumeTier: curated?.volumeTier,
   };
+}
+
+/** Build clickable economy list from /api/countries (falling back to curated 30 offline). */
+export function buildDbEconomyList(
+  apiCountries?: ApiCountry[],
+  centroids?: TopoCentroids,
+): CountryMeta[] {
+  if (!apiCountries || apiCountries.length === 0) {
+    return Object.values(COUNTRY_METADATA).filter(c => c.dbId !== undefined);
+  }
+  const byIso3 = new Map<string, ApiCountry>();
+  for (const c of apiCountries) {
+    byIso3.set(c.iso3.toUpperCase(), c);
+  }
+  return [...apiCountries]
+    .sort((a, b) => a.country_id - b.country_id)
+    .map(c =>
+      resolveCountryMeta({
+        iso3: c.iso3,
+        geoName: c.country_name,
+        apiCountriesByIso3: byIso3,
+        centroids,
+      }),
+    );
+}
+
+// Helper: Resolve metadata for any TopoJSON country name
+export function getCountryMetadata(geoName: string, geoNumericId?: string | number): CountryMeta {
+  return resolveCountryMeta({ geoName, geoNumericId });
 }

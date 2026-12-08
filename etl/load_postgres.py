@@ -17,13 +17,13 @@ Expected CSV columns for tariff:
 import argparse
 import logging
 import os
-import sys
-from datetime import datetime, timezone
+import re
 from typing import Optional
 
 import pandas as pd
 import psycopg2
 from dotenv import load_dotenv
+from psycopg2.extras import execute_values
 
 load_dotenv()
 
@@ -37,29 +37,31 @@ DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localho
 SOURCE_ID    = int(os.getenv("ETL_SOURCE_ID", "1"))   # default: UN Comtrade
 
 
-def get_conn():
-    import re
-    # parse DATABASE_URL
-    m = re.match(r"postgresql://([^:]+):([^@]+)@([^:/]+):?(\d+)?/(.+)", DATABASE_URL)
-    if not m:
-        raise ValueError(f"Cannot parse DATABASE_URL: {DATABASE_URL}")
-    user, password, host, port, dbname = m.groups()
-    return psycopg2.connect(
-        host=host, port=int(port or 5432), dbname=dbname, user=user, password=password
-    )
+def get_conn(database_url: str = DATABASE_URL):
+    dsn = database_url.strip()
+    if dsn.startswith("postgres://"):
+        dsn = "postgresql://" + dsn[len("postgres://"):]
+    return psycopg2.connect(dsn)
 
 
-def lookup_country_id(cur, iso3: str) -> Optional[int]:
-    cur.execute("SELECT country_id FROM country WHERE iso3 = %s", (iso3.upper(),))
-    row = cur.fetchone()
-    return row[0] if row else None
+def _sync_sequences(cur) -> None:
+    for table, pk in (
+        ("ingestion_batch", "batch_id"),
+        ("trade_observation", "trade_id"),
+        ("tariff_policy", "tariff_policy_id"),
+    ):
+        cur.execute(
+            f"SELECT setval(pg_get_serial_sequence('{table}', '{pk}'), "
+            f"GREATEST(COALESCE((SELECT MAX({pk}) FROM {table}), 1), 1))"
+        )
 
 
-def lookup_product_id(cur, hs_code: str, hs_version: str) -> Optional[int]:
-    cur.execute("SELECT product_id FROM product WHERE hs_code = %s AND hs_version = %s",
-                (hs_code.strip(), hs_version.strip()))
-    row = cur.fetchone()
-    return row[0] if row else None
+def _load_caches(cur) -> tuple[dict[str, int], dict[tuple[str, str], int]]:
+    cur.execute("SELECT iso3, country_id FROM country")
+    countries = {iso3.upper(): int(cid) for iso3, cid in cur.fetchall()}
+    cur.execute("SELECT hs_code, hs_version, product_id FROM product")
+    products = {(code.strip(), ver.strip()): int(pid) for code, ver, pid in cur.fetchall()}
+    return countries, products
 
 
 def create_batch(cur, source_id: int, input_count: int) -> int:
@@ -83,19 +85,30 @@ def complete_batch(cur, batch_id: int, loaded: int, rejected: int, status="COMPL
 def load_trade(df: pd.DataFrame, conn) -> tuple[int, int]:
     loaded = rejected = 0
     cur = conn.cursor()
+    _sync_sequences(cur)
     batch_id = create_batch(cur, SOURCE_ID, len(df))
     conn.commit()
 
-    for _, row in df.iterrows():
+    country_cache, product_cache = _load_caches(cur)
+    batch_rows = []
+
+    for idx, row in df.iterrows():
         try:
-            reporter_id = lookup_country_id(cur, str(row["reporter_iso3"]))
-            partner_id  = lookup_country_id(cur, str(row["partner_iso3"]))
-            product_id  = lookup_product_id(cur, str(row["hs_code"]), str(row["hs_version"]))
+            rep_iso3 = str(row["reporter_iso3"]).strip().upper()
+            par_iso3 = str(row["partner_iso3"]).strip().upper()
+            hs_code = str(row["hs_code"]).strip()
+            hs_ver = str(row["hs_version"]).strip()
+
+            reporter_id = country_cache.get(rep_iso3)
+            partner_id  = country_cache.get(par_iso3)
+            product_id  = product_cache.get((hs_code, hs_ver))
 
             if not reporter_id:
                 raise ValueError(f"Unknown reporter ISO3: {row['reporter_iso3']}")
             if not partner_id:
                 raise ValueError(f"Unknown partner ISO3: {row['partner_iso3']}")
+            if reporter_id == partner_id:
+                raise ValueError(f"Reporter equals partner: {rep_iso3}")
             if not product_id:
                 raise ValueError(f"Unknown product: {row['hs_code']} / {row['hs_version']}")
 
@@ -103,29 +116,39 @@ def load_trade(df: pd.DataFrame, conn) -> tuple[int, int]:
             if value < 0:
                 raise ValueError("Negative trade value")
 
-            flow = str(row["flow_direction"]).upper()
+            flow = str(row["flow_direction"]).strip().upper()
             if flow not in ("IMPORT", "EXPORT"):
                 raise ValueError(f"Invalid flow: {flow}")
 
-            cur.execute("""
-                INSERT INTO trade_observation
-                    (reporter_country_id, partner_country_id, product_id,
-                     period_year, flow_direction, trade_value_usd,
-                     quantity, quantity_unit, net_weight_kg, source_id, batch_id)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                ON CONFLICT ON CONSTRAINT uq_trade_observation DO NOTHING
-            """, (
+            qty_raw = row.get("quantity")
+            wgt_raw = row.get("net_weight_kg")
+            batch_rows.append((
                 reporter_id, partner_id, product_id,
                 int(row["period_year"]), flow, value,
-                row.get("quantity") or None,
-                row.get("quantity_unit") or None,
-                row.get("net_weight_kg") or None,
+                float(qty_raw) if pd.notna(qty_raw) and str(qty_raw).strip() else None,
+                str(row.get("quantity_unit")).strip() if pd.notna(row.get("quantity_unit")) and str(row.get("quantity_unit")).strip() else None,
+                float(wgt_raw) if pd.notna(wgt_raw) and str(wgt_raw).strip() else None,
                 SOURCE_ID, batch_id,
             ))
-            loaded += cur.rowcount
         except Exception as e:
-            log.warning("REJECTED row %s: %s", _, e)
+            log.warning("REJECTED row %s: %s", idx, e)
             rejected += 1
+
+    for start in range(0, len(batch_rows), 2000):
+        execute_values(
+            cur,
+            """
+            INSERT INTO trade_observation
+                (reporter_country_id, partner_country_id, product_id,
+                 period_year, flow_direction, trade_value_usd,
+                 quantity, quantity_unit, net_weight_kg, source_id, batch_id)
+            VALUES %s
+            ON CONFLICT ON CONSTRAINT uq_trade_observation DO NOTHING
+            """,
+            batch_rows[start : start + 2000],
+            page_size=1000,
+        )
+        loaded += max(0, cur.rowcount)
 
     complete_batch(cur, batch_id, loaded, rejected)
     conn.commit()
@@ -136,22 +159,26 @@ def load_trade(df: pd.DataFrame, conn) -> tuple[int, int]:
 def load_tariff(df: pd.DataFrame, conn) -> tuple[int, int]:
     loaded = rejected = 0
     cur = conn.cursor()
+    _sync_sequences(cur)
     batch_id = create_batch(cur, SOURCE_ID, len(df))
     conn.commit()
 
-    for _, row in df.iterrows():
+    country_cache, product_cache = _load_caches(cur)
+    batch_rows = []
+
+    for idx, row in df.iterrows():
         try:
-            importer_id = lookup_country_id(cur, str(row["importer_iso3"]))
+            importer_id = country_cache.get(str(row["importer_iso3"]).strip().upper())
             if not importer_id:
                 raise ValueError(f"Unknown importer: {row['importer_iso3']}")
 
-            exporter_id = None
+            exporter_id: Optional[int] = None
             if pd.notna(row.get("exporter_iso3")) and str(row["exporter_iso3"]).strip():
-                exporter_id = lookup_country_id(cur, str(row["exporter_iso3"]))
+                exporter_id = country_cache.get(str(row["exporter_iso3"]).strip().upper())
                 if not exporter_id:
                     raise ValueError(f"Unknown exporter: {row['exporter_iso3']}")
 
-            product_id = lookup_product_id(cur, str(row["hs_code"]), str(row["hs_version"]))
+            product_id = product_cache.get((str(row["hs_code"]).strip(), str(row["hs_version"]).strip()))
             if not product_id:
                 raise ValueError(f"Unknown product: {row['hs_code']} / {row['hs_version']}")
 
@@ -166,24 +193,38 @@ def load_tariff(df: pd.DataFrame, conn) -> tuple[int, int]:
                 if pd.notna(row.get("effective_to")) and str(row.get("effective_to")).strip()
                 else None
             )
+            policy_note = (
+                str(row.get("policy_note")).strip()
+                if pd.notna(row.get("policy_note")) and str(row.get("policy_note")).strip()
+                else None
+            )
 
-            cur.execute("""
-                INSERT INTO tariff_policy
-                    (importer_country_id, exporter_country_id, product_id,
-                     tariff_type, tariff_rate, rate_unit,
-                     effective_from, effective_to, source_id, batch_id)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-            """, (
+            batch_rows.append((
                 importer_id, exporter_id, product_id,
-                str(row.get("tariff_type", "AD_VALOREM")).upper(),
-                rate_dec, row.get("rate_unit", "% ad valorem"),
+                str(row.get("tariff_type") or "AD_VALOREM").strip().upper(),
+                rate_dec,
+                str(row.get("rate_unit") or "% ad valorem").strip(),
                 effective_from, effective_to,
-                SOURCE_ID, batch_id,
+                SOURCE_ID, batch_id, policy_note,
             ))
-            loaded += 1
         except Exception as e:
-            log.warning("REJECTED tariff row %s: %s", _, e)
+            log.warning("REJECTED tariff row %s: %s", idx, e)
             rejected += 1
+
+    for start in range(0, len(batch_rows), 2000):
+        execute_values(
+            cur,
+            """
+            INSERT INTO tariff_policy
+                (importer_country_id, exporter_country_id, product_id,
+                 tariff_type, tariff_rate, rate_unit,
+                 effective_from, effective_to, source_id, batch_id, policy_note)
+            VALUES %s
+            """,
+            batch_rows[start : start + 2000],
+            page_size=1000,
+        )
+        loaded += max(0, cur.rowcount)
 
     complete_batch(cur, batch_id, loaded, rejected)
     conn.commit()

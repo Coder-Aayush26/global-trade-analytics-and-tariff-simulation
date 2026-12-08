@@ -4,6 +4,9 @@ import {
   fetchCountries, fetchProducts, createScenario, validateScenario,
   runSimulation, fetchScenarios, fetchRuns, fetchResults,
 } from '../api/client';
+import {
+  SimulatorIcon, AlertIcon, SparkleIcon, PlayIcon, DashboardIcon,
+} from '../components/Icons';
 
 const fmt = (n: any) => n != null ? Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—';
 
@@ -97,7 +100,7 @@ export default function Simulator() {
   return (
     <div>
       <div className="page-header">
-        <h1>⚡ Dynamic Tariff Policy Simulator</h1>
+        <h1><SimulatorIcon className="heading-icon" /> Dynamic Tariff Policy Simulator</h1>
         <p>
           Simulate counterfactual trade shocks using constant-elasticity demand substitution models.
           Simulations run inside atomic relational database transactions.
@@ -105,12 +108,15 @@ export default function Simulator() {
       </div>
 
       <div className="alert alert-warn">
-        ⚠️ <b>Theoretical Framework:</b> Constant-elasticity partial equilibrium model: 
-        <span style={{ fontFamily: 'JetBrains Mono, monospace', margin: '0 0.4rem', color: '#fff' }}>
-          M₁ = M₀ × ((1 + t₁) / (1 + t₀))^ε
+        <AlertIcon className="alert-icon" style={{ color: 'var(--saffron)' }} />
+        <span>
+          <b>Theoretical Framework:</b> Constant-elasticity partial equilibrium model:
+          <span style={{ fontFamily: 'JetBrains Mono, monospace', margin: '0 0.4rem', color: 'var(--saffron)' }}>
+            M₁ = M₀ × ((1 + t₁) / (1 + t₀))^ε
+          </span>
+          where M₀ is baseline observed trade, t₀ is statutory baseline tariff rate, t₁ is counterfactual tariff,
+          and ε is the user-calibrated import elasticity.
         </span>
-        where M₀ is baseline observed trade, t₀ is statutory baseline tariff rate, t₁ is counterfactual tariff, 
-        and ε is the user-calibrated import elasticity.
       </div>
 
       {/* ── 1. Create Scenario Form ── */}
@@ -195,7 +201,8 @@ export default function Simulator() {
             onClick={() => createMut.mutate()}
             disabled={createMut.isPending || !scenarioName || !importerId || !exporterId || !productId || !proposedRate}
           >
-            {createMut.isPending ? 'Saving...' : '✨ Register Scenario'}
+            <SparkleIcon className="btn-icon" />
+            {createMut.isPending ? 'Saving...' : 'Register Scenario'}
           </button>
         </div>
       </div>
@@ -235,7 +242,8 @@ export default function Simulator() {
             onClick={() => runMut.mutate()}
             disabled={runMut.isPending || !selectedScenarioId}
           >
-            {runMut.isPending ? 'Simulating Engine...' : '▶ Run Tariff Simulation'}
+            <PlayIcon className="btn-icon" />
+            {runMut.isPending ? 'Simulating Engine...' : 'Run Tariff Simulation'}
           </button>
         </div>
 
@@ -278,7 +286,7 @@ export default function Simulator() {
                   <tr
                     key={r.run_id}
                     style={{
-                      background: selectedRunId === String(r.run_id) ? 'rgba(99, 102, 241, 0.2)' : undefined,
+                      background: selectedRunId === String(r.run_id) ? 'rgba(255, 106, 31, 0.16)' : undefined,
                     }}
                   >
                     <td style={{ fontFamily: 'JetBrains Mono, monospace', fontWeight: 700 }}>#{r.run_id}</td>
@@ -295,7 +303,7 @@ export default function Simulator() {
                         className="btn btn-sm btn-primary"
                         onClick={() => setSelectedRunId(String(r.run_id))}
                       >
-                        📊 View Results
+                        <DashboardIcon className="btn-icon" /> View Results
                       </button>
                     </td>
                   </tr>

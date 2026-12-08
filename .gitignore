@@ -1,0 +1,22 @@
+# Dependencies & build artifacts
+node_modules/
+frontend/dist/
+frontend/.vite/
+.vite/
+
+# Python / Backend
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+backend/.venv/
+.pytest_cache/
+
+# Databases & local logs
+*.duckdb
+*.duckdb.wal
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db

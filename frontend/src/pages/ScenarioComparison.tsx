@@ -4,6 +4,7 @@ import { compareScenarios } from '../api/client';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from 'recharts';
+import { CompareIcon, BoltIcon, AlertIcon } from '../components/Icons';
 
 const fmt = (n: any) => n != null ? Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—';
 
@@ -34,7 +35,7 @@ export default function ScenarioComparison() {
   return (
     <div>
       <div className="page-header">
-        <h1>📈 Scenario Comparison & Sensitivity Analysis</h1>
+        <h1><CompareIcon className="heading-icon" /> Scenario Comparison & Sensitivity Analysis</h1>
         <p>
           Evaluate counterfactual trade outcomes across multiple policy simulations side-by-side.
           Compares bilateral import volumes, revenue deviations, and effective protection impacts.
@@ -54,15 +55,16 @@ export default function ScenarioComparison() {
             />
           </div>
           <button className="btn btn-primary" onClick={handleCompare} disabled={!runIdsInput.trim()}>
-            ⚡ Execute Comparison
+            <BoltIcon className="btn-icon" /> Execute Comparison
           </button>
         </div>
       </div>
 
       {data?.warnings?.length > 0 && (
         <div className="alert alert-warn">
+          <AlertIcon className="alert-icon" style={{ color: 'var(--saffron)' }} />
           <div>
-            <b>⚠️ Analytical Warnings / Heterogeneity:</b>
+            <b>Analytical Warnings / Heterogeneity:</b>
             <ul style={{ paddingLeft: '1.2rem', marginTop: '0.4rem' }}>
               {data.warnings.map((w: string, i: number) => <li key={i}>{w}</li>)}
             </ul>
@@ -84,9 +86,9 @@ export default function ScenarioComparison() {
               <div className="card-title">Import Value Deviation (USD Billions)</div>
               <ResponsiveContainer width="100%" height={260}>
                 <BarChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#94a3b8' }} />
-                  <YAxis unit="B" stroke="#94a3b8" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,170,90,0.1)" />
+                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#9a8670' }} />
+                  <YAxis unit="B" stroke="#9a8670" />
                   <Tooltip formatter={(v: any) => '$' + Number(v).toFixed(2) + 'B'} />
                   <Legend />
                   <Bar dataKey="baseline_import"  name="Baseline M₀"    fill="#38bdf8" radius={[4, 4, 0, 0]} />
@@ -99,9 +101,9 @@ export default function ScenarioComparison() {
               <div className="card-title">Fiscal Revenue Impact (USD Billions)</div>
               <ResponsiveContainer width="100%" height={260}>
                 <BarChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#94a3b8' }} />
-                  <YAxis unit="B" stroke="#94a3b8" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,170,90,0.1)" />
+                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#9a8670' }} />
+                  <YAxis unit="B" stroke="#9a8670" />
                   <Tooltip formatter={(v: any) => '$' + Number(v).toFixed(2) + 'B'} />
                   <Legend />
                   <Bar dataKey="revenue_before" name="Baseline Rev R₀" fill="#34d399" radius={[4, 4, 0, 0]} />

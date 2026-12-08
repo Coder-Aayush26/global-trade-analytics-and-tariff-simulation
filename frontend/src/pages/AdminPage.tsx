@@ -3,6 +3,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   fetchBatches, fetchDuckDBStatus, syncDuckDB, fetchMarketConcentration, fetchCountries,
 } from '../api/client';
+import {
+  DatabaseIcon, BoltIcon, RefreshIcon, InfoIcon, ShieldCheckIcon,
+} from '../components/Icons';
 
 const fmt = (n: any) => n != null ? Number(n).toLocaleString() : '—';
 
@@ -38,55 +41,55 @@ export default function AdminPage() {
     {
       title: '3NF Relational Normalization',
       badge: '13 Tables',
-      color: '#0284c7',
+      color: '#38bdf8',
       desc: 'Normalized schema eliminating transitive functional dependencies across economies, HS product hierarchies, tariff schedules, and trade agreements.',
     },
     {
       title: 'Referential Integrity & Constraints',
       badge: 'ACID Enforcement',
-      color: '#4f46e5',
+      color: '#ff8a47',
       desc: 'Foreign key cascades, non-negative trade value checks (trade_value_usd ≥ 0), percentage checks (0 ≤ rate ≤ 1), and composite unique business keys.',
     },
     {
       title: 'Dual HTAP: PostgreSQL + DuckDB',
       badge: 'Hybrid OLTP + OLAP',
-      color: '#059669',
+      color: '#c8ff3a',
       desc: 'PostgreSQL 18 serves as the relational system of record (ACID transactions), while DuckDB 2.0 provides vectorized in-memory columnar execution for microsecond OLAP aggregations.',
     },
     {
       title: 'Temporal Tariff Versioning',
       badge: 'Audit Immutability',
-      color: '#059669',
+      color: '#34d399',
       desc: 'Tariff policies are effective-dated using [effective_from, effective_to) ranges. Prior rates are preserved for historical reconstruction rather than overwritten.',
     },
     {
       title: 'Materialized & Standard Views',
       badge: '6 Core Views',
-      color: '#d97706',
+      color: '#ffc24b',
       desc: 'Standardized query abstractions: v_trade_summary, v_trade_balance, v_active_tariffs, v_top_partners, and v_scenario_run_summary.',
     },
     {
       title: 'PL/pgSQL Stored Functions',
       badge: '4 Functions',
-      color: '#7c3aed',
+      color: '#d65bff',
       desc: 'In-database calculation engines: get_effective_tariff_rate(), run_tariff_scenario(), validate_scenario(), and get_yoy_growth().',
     },
     {
       title: 'Audit Triggers & Automation',
       badge: 'PostgreSQL Triggers',
-      color: '#dc2626',
+      color: '#ff4d79',
       desc: 'tariff_audit_trg records every INSERT, UPDATE, DELETE into tariff_audit with timestamp and user. Auto-timestamp triggers for updated_at fields.',
     },
     {
       title: 'High-Performance Composite Indexes',
       badge: 'B-Tree Indexes',
-      color: '#0284c7',
+      color: '#38bdf8',
       desc: 'Multi-column composite indexes on (reporter_country_id, period_year, flow_direction), (product_id, period_year), and date coverage lookups.',
     },
     {
       title: 'Atomic Transaction Boundaries',
       badge: 'BEGIN / COMMIT',
-      color: '#059669',
+      color: '#c8ff3a',
       desc: 'Scenario simulation runs operate strictly within database transactions ensuring complete all-or-nothing rollback on data errors.',
     },
   ];
@@ -94,7 +97,7 @@ export default function AdminPage() {
   return (
     <div>
       <div className="page-header">
-        <h1>🛠 Admin, Ingestion & Dual Database Architecture</h1>
+        <h1><DatabaseIcon className="heading-icon" /> Admin, Ingestion & Dual Database Architecture</h1>
         <p>
           Inspect automated ETL ingestion batches, live DuckDB in-process columnar analytics benchmarks,
           and verify enterprise Relational Database Management System (RDBMS) design concepts.
@@ -104,7 +107,10 @@ export default function AdminPage() {
       {/* ── DuckDB Columnar OLAP Engine Live Monitor ── */}
       <div className="card" style={{ borderLeft: '4px solid var(--accent-success)' }}>
         <div className="card-title">
-          <span>⚡ Embedded Columnar OLAP Engine: DuckDB 2.0</span>
+          <span className="title-with-icon">
+            <BoltIcon className="btn-icon" style={{ color: 'var(--lime)' }} />
+            Embedded Columnar OLAP Engine: DuckDB 2.0
+          </span>
           <span className="badge badge-green">High-Performance HTAP</span>
         </div>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '1.25rem' }}>
@@ -141,7 +147,8 @@ export default function AdminPage() {
                   onClick={() => syncMut.mutate()}
                   disabled={syncMut.isPending}
                 >
-                  {syncMut.isPending ? 'Syncing...' : '🔄 Re-Sync DuckDB'}
+                  <RefreshIcon className="btn-icon" />
+                  {syncMut.isPending ? 'Syncing...' : 'Re-Sync DuckDB'}
                 </button>
               </div>
               <div className="stat-sub">Live Re-indexing</div>
@@ -150,10 +157,10 @@ export default function AdminPage() {
         ) : null}
 
         {/* Live DuckDB OLAP Calculation: Herfindahl-Hirschman Market Concentration Index */}
-        <div style={{ background: '#f8fafc', padding: '1.25rem', borderRadius: '10px', border: '1px solid #e2e8f0', marginTop: '1rem' }}>
+        <div style={{ background: 'rgba(18, 10, 16, 0.65)', padding: '1.25rem', borderRadius: '14px', border: '1px solid var(--glass-border)', marginTop: '1rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.85rem' }}>
             <div>
-              <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0f172a' }}>
+              <div style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                 Live Vectorized OLAP: Herfindahl-Hirschman Index (HHI)
               </div>
               <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
@@ -201,7 +208,7 @@ export default function AdminPage() {
                   </span>
                 </div>
                 <div style={{ marginLeft: 'auto', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                  DuckDB Query Latency: <b style={{ color: '#059669' }}>{hhiData.query_execution_time_ms} ms</b>
+                  DuckDB Query Latency: <b style={{ color: 'var(--lime)' }}>{hhiData.query_execution_time_ms} ms</b>
                 </div>
               </div>
 
@@ -240,8 +247,11 @@ export default function AdminPage() {
 
       {/* ── Ingestion Batches ── */}
       <div className="alert alert-info">
-        ℹ️ <b>Zero-Loss Ingestion Pipeline:</b> Raw Comtrade/WITS feeds pass through schema validation, type parsing, 
-        and deduplication. Every batch records input count vs loaded count vs rejected count with comprehensive error auditing.
+        <InfoIcon className="alert-icon" style={{ color: 'var(--ember)' }} />
+        <span>
+          <b>Zero-Loss Ingestion Pipeline:</b> Raw Comtrade/WITS feeds pass through schema validation, type parsing,
+          and deduplication. Every batch records input count vs loaded count vs rejected count with comprehensive error auditing.
+        </span>
       </div>
 
       {isLoading && (
@@ -309,7 +319,10 @@ export default function AdminPage() {
       {/* ── DBMS Engineering Evidence ── */}
       <div className="card">
         <div className="card-title">
-          <span>🎓 Academic DBMS Concepts & Relational Architecture Evidence</span>
+          <span className="title-with-icon">
+            <ShieldCheckIcon className="btn-icon" style={{ color: 'var(--saffron)' }} />
+            Academic DBMS Concepts & Relational Architecture Evidence
+          </span>
           <span className="badge badge-blue">PostgreSQL 18 + DuckDB 2.0</span>
         </div>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '1.25rem' }}>
@@ -327,13 +340,12 @@ export default function AdminPage() {
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'space-between',
-                background: '#ffffff',
               }}
             >
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem' }}>
-                  <span style={{ fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>{item.title}</span>
-                  <span className="badge" style={{ background: `${item.color}15`, color: item.color, borderColor: `${item.color}35` }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.6rem' }}>
+                  <span style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)' }}>{item.title}</span>
+                  <span className="badge" style={{ background: `${item.color}1c`, color: item.color, borderColor: `${item.color}48` }}>
                     {item.badge}
                   </span>
                 </div>

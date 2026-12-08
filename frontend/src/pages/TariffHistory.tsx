@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchCountries, fetchProducts, fetchTariffs } from '../api/client';
+import { TariffHistoryIcon, TradeExplorerIcon, InfoIcon, AlertIcon } from '../components/Icons';
 
 export default function TariffHistory() {
   const [importerId, setImporterId] = useState('1'); // Default USA
@@ -38,7 +39,7 @@ export default function TariffHistory() {
   return (
     <div>
       <div className="page-header">
-        <h1>📋 Tariff Policy Schedule & History</h1>
+        <h1><TariffHistoryIcon className="heading-icon" /> Tariff Policy Schedule & History</h1>
         <p>
           Effective-dated tariff schedules, MFN vs Preferential bilateral rates, and temporal audit tracking.
           Historical policy states are immutably preserved using date ranges.
@@ -46,8 +47,11 @@ export default function TariffHistory() {
       </div>
 
       <div className="alert alert-info">
-        ℹ️ <b>Stored Function Hierarchy:</b> When evaluating tariffs via <code>get_effective_tariff_rate()</code>, 
-        bilateral Preferential rates supersede General/MFN rates. Rates are bounded between 0% and 100% via database check constraints.
+        <InfoIcon className="alert-icon" style={{ color: 'var(--ember)' }} />
+        <span>
+          <b>Stored Function Hierarchy:</b> When evaluating tariffs via <code>get_effective_tariff_rate()</code>,
+          bilateral Preferential rates supersede General/MFN rates. Rates are bounded between 0% and 100% via database check constraints.
+        </span>
       </div>
 
       <div className="card">
@@ -90,7 +94,7 @@ export default function TariffHistory() {
             onClick={() => setTriggered(true)}
             disabled={!importerId || !productId}
           >
-            🔍 Look Up Tariff
+            <TradeExplorerIcon className="btn-icon" /> Look Up Tariff
           </button>
         </div>
       </div>
@@ -104,7 +108,8 @@ export default function TariffHistory() {
 
       {tariffs?.length === 0 && !isLoading && (
         <div className="alert alert-warn">
-          ⚠️ No tariff records found matching these criteria in the policy catalog.
+          <AlertIcon className="alert-icon" style={{ color: 'var(--saffron)' }} />
+          <span>No tariff records found matching these criteria in the policy catalog.</span>
         </div>
       )}
 

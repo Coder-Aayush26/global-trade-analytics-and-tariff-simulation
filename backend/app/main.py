@@ -19,11 +19,12 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
-# CORS (allow React dev server)
+# CORS (allow local dev servers + Vercel deployments)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.ALLOWED_ORIGINS,
-    allow_credentials=True,
+    allow_origin_regex=settings.ALLOWED_ORIGIN_REGEX,
+    allow_credentials="*" not in settings.ALLOWED_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
