@@ -18,6 +18,7 @@ import argparse
 import logging
 import os
 import re
+from pathlib import Path
 from typing import Optional
 
 import pandas as pd
@@ -25,7 +26,7 @@ import psycopg2
 from dotenv import load_dotenv
 from psycopg2.extras import execute_values
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 logging.basicConfig(
     level=logging.INFO,
@@ -33,7 +34,10 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/trade_db")
+DATABASE_URL = (
+    os.getenv("DATABASE_URL_UNPOOLED")
+    or os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/trade_db")
+)
 SOURCE_ID    = int(os.getenv("ETL_SOURCE_ID", "1"))   # default: UN Comtrade
 
 

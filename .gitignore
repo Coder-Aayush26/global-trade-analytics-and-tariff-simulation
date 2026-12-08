@@ -17,6 +17,13 @@ backend/.venv/
 *.duckdb.wal
 *.log
 
+# Secrets / Environment
+.env
+.env.*
+!.env.example
+!.env.local.example
+
 # OS / Editor
 .DS_Store
 Thumbs.db
+.neon

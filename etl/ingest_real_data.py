@@ -49,7 +49,7 @@ import psycopg2
 from dotenv import load_dotenv
 from psycopg2.extras import execute_values
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 logging.basicConfig(
     level=logging.INFO,
@@ -57,7 +57,10 @@ logging.basicConfig(
 )
 log = logging.getLogger("ingest_real_data")
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/trade_db")
+DATABASE_URL = (
+    os.getenv("DATABASE_URL_UNPOOLED")
+    or os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/trade_db")
+)
 
 WORLDBANK_COUNTRIES_URL = "https://api.worldbank.org/v2/country?format=json&per_page=400"
 COMTRADE_PREVIEW_URL = "https://comtradeapi.un.org/public/v1/preview/C/A/HS"
@@ -129,6 +132,26 @@ def get_conn(database_url: str = DATABASE_URL):
     if dsn.startswith("postgres://"):
         dsn = "postgresql://" + dsn[len("postgres://"):]
     return psycopg2.connect(dsn)
+
+
+def ensure_alive_conn(conn, database_url: str = DATABASE_URL):
+    """Reconnect cleanly if a serverless Postgres connection (e.g. Neon) scaled to zero while fetching."""
+    if conn is None:
+        return get_conn(database_url)
+    try:
+        if getattr(conn, "closed", 0):
+            return get_conn(database_url)
+        cur = conn.cursor()
+        cur.execute("SELECT 1")
+        cur.close()
+        return conn
+    except psycopg2.Error:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        log.info("Database connection closed during fetch; reconnecting...")
+        return get_conn(database_url)
 
 
 def sync_sequences(cur) -> None:
@@ -492,6 +515,7 @@ def insert_trade_records(
     source_version: str,
     skipped_pre: int = 0,
     dry_run: bool = False,
+    database_url: str = DATABASE_URL,
 ) -> Tuple[int, int]:
     if dry_run:
         log.info("[DRY RUN] Parsed %d valid trade rows (%d skipped)", len(records), skipped_pre)
@@ -499,6 +523,7 @@ def insert_trade_records(
             log.info("[DRY RUN] Sample row: %s", records[0])
         return len(records), skipped_pre
 
+    conn = ensure_alive_conn(conn, database_url)
     cur = conn.cursor()
     sync_sequences(cur)
     source_id = ensure_data_source(cur, source_name, source_url, license_note, source_version)
@@ -603,6 +628,7 @@ def ingest_comtrade(
     hs_batch_size: int = 5,
     delay_sec: float = 1.25,
     dry_run: bool = False,
+    database_url: str = DATABASE_URL,
 ) -> Tuple[int, int]:
     m49_to_iso3 = dict(M49_FALLBACK_ISO3)
     if not comtrade_file:
@@ -630,6 +656,7 @@ def ingest_comtrade(
             source_version=f"Comtrade_v1_{hs_version}",
             skipped_pre=skipped,
             dry_run=dry_run,
+            database_url=database_url,
         )
 
     base_url = COMTRADE_DATA_URL if api_key else COMTRADE_PREVIEW_URL
@@ -694,6 +721,7 @@ def ingest_comtrade(
         source_version=f"Comtrade_v1_{'_'.join(map(str, years))}",
         skipped_pre=total_skipped,
         dry_run=dry_run,
+        database_url=database_url,
     )
 
 
@@ -808,6 +836,7 @@ def ingest_baci(
     both_flows: bool = True,
     min_value_usd: float = 0.0,
     dry_run: bool = False,
+    database_url: str = DATABASE_URL,
 ) -> Tuple[int, int]:
     """
     Parse and load a CEPII BACI dataset CSV/ZIP (columns: t, i, j, k, v, q).
@@ -894,6 +923,7 @@ def ingest_baci(
         source_version=f"BACI_{hs_version}_HS{hs_digits}",
         skipped_pre=skipped,
         dry_run=dry_run,
+        database_url=database_url,
     )
 
 
@@ -1057,6 +1087,7 @@ def insert_tariff_records(
     license_note: str = "World Bank WITS / UNCTAD TRAINS Tariff Database",
     source_version: str = "WITS_TRAINS",
     dry_run: bool = False,
+    database_url: str = DATABASE_URL,
 ) -> Tuple[int, int]:
     if dry_run:
         log.info("[DRY RUN] Parsed %d tariff policy rows", len(records))
@@ -1064,6 +1095,7 @@ def insert_tariff_records(
             log.info("[DRY RUN] Sample tariff row: %s", records[0])
         return len(records), 0
 
+    conn = ensure_alive_conn(conn, database_url)
     cur = conn.cursor()
     sync_sequences(cur)
     source_id = ensure_data_source(cur, source_name, source_url, license_note, source_version)
@@ -1132,8 +1164,10 @@ def ingest_wits_tariffs(
     hs_version: str = "HS2022",
     hs_digits: int = 4,
     wits_file: Optional[str] = None,
+    wits_source: str = "auto",
     delay_sec: float = 0.5,
     dry_run: bool = False,
+    database_url: str = DATABASE_URL,
 ) -> Tuple[int, int]:
     if wits_file:
         records: List[Dict[str, Any]] = []
@@ -1180,7 +1214,7 @@ def ingest_wits_tariffs(
         rep_num = iso3_to_num.get(rep_iso3)
         for yr in years:
             parsed: List[Dict[str, Any]] = []
-            if rep_num:
+            if wits_source in ("auto", "trn") and rep_num:
                 url = WITS_TRN_API_TEMPLATE.format(
                     reporter=urllib.parse.quote(rep_num),
                     partner="000",
@@ -1189,7 +1223,7 @@ def ingest_wits_tariffs(
                 )
                 log.info("Querying WITS TRAINS tariffs for %s [code=%s] (%s)...", rep_iso3, rep_num, yr)
                 try:
-                    payload = fetch_json(url)
+                    payload = fetch_json(url, timeout=12)
                     parsed = parse_wits_sdmx_json(
                         payload,
                         hs_version=hs_version,
@@ -1198,15 +1232,20 @@ def ingest_wits_tariffs(
                         default_year=yr,
                     )
                 except Exception as exc:
-                    log.warning("  -> WITS TRN query failed for %s (%s): %s; trying tradestats-tariff fallback...", rep_iso3, yr, exc)
+                    if wits_source == "trn":
+                        log.warning("  -> WITS TRN query skipped for %s (%s): %s", rep_iso3, yr, exc)
+                    else:
+                        log.warning("  -> WITS TRN failed (%s); trying tradestats-tariff fallback...", exc)
 
-            if not parsed:
+            if not parsed and wits_source in ("auto", "tradestats"):
                 ts_url = WITS_TRADESTATS_TARIFF_TEMPLATE.format(
                     reporter=urllib.parse.quote(rep_iso3.lower()),
                     year=yr,
                 )
+                if wits_source == "tradestats":
+                    log.info("Querying WITS tradestats-tariff for %s (%s)...", rep_iso3, yr)
                 try:
-                    payload = fetch_json(ts_url)
+                    payload = fetch_json(ts_url, timeout=20)
                     parsed = parse_wits_sdmx_json(
                         payload,
                         hs_version=hs_version,
@@ -1227,7 +1266,7 @@ def ingest_wits_tariffs(
             if delay_sec > 0:
                 time.sleep(delay_sec)
 
-    return insert_tariff_records(conn, all_records, dry_run=dry_run)
+    return insert_tariff_records(conn, all_records, dry_run=dry_run, database_url=database_url)
 
 
 # ---------------------------------------------------------------------------
@@ -1252,6 +1291,7 @@ def main() -> None:
     parser.add_argument("--single-flow", action="store_true", help="For BACI, insert EXPORT rows only (default inserts EXPORT+IMPORT)")
 
     parser.add_argument("--wits-tariffs", action="store_true", help="Fetch MFN tariff rates from World Bank WITS TRAINS API")
+    parser.add_argument("--wits-source", default="auto", choices=["auto", "tradestats", "trn"], help="WITS API source mode (default: auto)")
     parser.add_argument("--wits-file", help="Optional local WITS/TRAINS CSV file")
 
     parser.add_argument("--years", type=int, nargs="+", default=[2023, 2024], help="Target years")
@@ -1304,6 +1344,7 @@ def main() -> None:
                 comtrade_file=args.comtrade_file,
                 max_requests=args.max_requests,
                 dry_run=args.dry_run,
+                database_url=args.database_url,
             )
             log.info("Comtrade finished. Loaded=%d | Rejected=%d", loaded, rejected)
 
@@ -1318,6 +1359,7 @@ def main() -> None:
                 years_filter=args.years if "--years" in sys.argv else None,
                 both_flows=not args.single_flow,
                 dry_run=args.dry_run,
+                database_url=args.database_url,
             )
             log.info("BACI finished. Loaded=%d | Rejected=%d", loaded, rejected)
 
@@ -1330,7 +1372,9 @@ def main() -> None:
                 hs_version=args.hs_version,
                 hs_digits=args.hs_digits,
                 wits_file=args.wits_file,
+                wits_source=args.wits_source,
                 dry_run=args.dry_run,
+                database_url=args.database_url,
             )
             log.info("WITS tariffs finished. Loaded=%d | Rejected=%d", loaded, rejected)
     finally:

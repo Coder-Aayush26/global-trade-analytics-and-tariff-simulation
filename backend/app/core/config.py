@@ -2,14 +2,22 @@
 Application configuration loaded from environment variables.
 """
 import json
+from pathlib import Path
 from typing import Optional, Union
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
+_BACKEND_ENV = Path(__file__).resolve().parents[2] / ".env"
+
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=(str(_ROOT_ENV), str(_BACKEND_ENV), ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
     DATABASE_URL: str = "postgresql://postgres:postgres@localhost:5432/trade_db"
     APP_TITLE: str = "Global Trade Tariff Simulation API"
