@@ -1,16 +1,26 @@
 # Global Trade Analytics & Dynamic Tariff Policy Simulation
 
 > **Type:** DBMS-focused relational decision-support system  
-> **Primary Database:** PostgreSQL 16 / 18 (OLTP, Referential Integrity, Temporal Tracking, Audit Triggers)  
+> **Primary Database:** PostgreSQL 16 / 18 — [Neon](https://neon.tech/) Serverless PostgreSQL in production (`neondb`) or local/Docker PostgreSQL (OLTP, Referential Integrity, Temporal Tracking, Audit Triggers)  
 > **Embedded OLAP Engine:** DuckDB 2.0 (Vectorized Columnar Analytics, Market Concentration HHI)  
-> **Stack:** React 18 + TypeScript + Vite + FastAPI + SQLAlchemy 2.x + PostgreSQL + DuckDB  
+> **Stack:** React 18 + TypeScript + Vite (Ember Ledger UI) + FastAPI + SQLAlchemy 2.x + PostgreSQL + DuckDB  
+> **Cloud Deployment:** Neon (Database) + [Render](render.yaml) (`https://trade-tariff-api-4cff.onrender.com`) + [Vercel](frontend/vercel.json) — see [DEPLOYMENT.md](DEPLOYMENT.md)
 
 ---
 
-## Quick Start
+## Live Cloud Architecture & Quick Start
 
-### Prerequisites
-- Docker & Docker Compose **OR** Local PostgreSQL (16 or 18)
+### Cloud Deployment Summary (Neon + Render + Vercel)
+- **Database (Neon Serverless PostgreSQL):** Runs schema (`13` tables, `6` views, `4` stored functions, `4` triggers) populated with **217** World Bank countries, **54** HS products, **4,772** bilateral trade observations (`2018–2024`), and **1,000** tariff policy schedules (`tariff_audit` tracked automatically). Uses pooled `DATABASE_URL` for FastAPI web traffic and direct `DATABASE_URL_UNPOOLED` for schema migrations and bulk ETL. Branch retention defaults are defined in [neon.ts](neon.ts).
+- **Backend API (Render):** Deployed from `backend/` via [render.yaml](render.yaml) (`PYTHON_VERSION=3.12.7`, `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check `/health`). Live API: `https://trade-tariff-api-4cff.onrender.com` ([Swagger Docs](https://trade-tariff-api-4cff.onrender.com/docs)).
+- **Frontend UI (Vercel):** Deployed from `frontend/` via [frontend/vercel.json](frontend/vercel.json) (`npm run build`, SPA rewrites, `VITE_API_URL` pointing to the Render API).
+
+Full step-by-step deployment instructions are documented in [DEPLOYMENT.md](DEPLOYMENT.md).
+
+---
+
+### Prerequisites (Local Development)
+- Docker & Docker Compose **OR** Local / Neon PostgreSQL (16 or 18)
 - Node.js 20+ (for frontend development)
 - Python 3.12+ (for backend and ETL development)
 
@@ -18,8 +28,11 @@
 
 ```bash
 cp .env.example .env
-# Edit .env if needed (default credentials: postgresql://postgres:postgres@localhost:5432/trade_db)
+# Edit .env with your local PostgreSQL or Neon connection strings:
+#   DATABASE_URL           (pooled connection string for FastAPI)
+#   DATABASE_URL_UNPOOLED  (direct connection string for DDL/migrations and ETL)
 ```
+*(Never commit `.env` — it is ignored by `.gitignore`, and [backend/app/core/config.py](backend/app/core/config.py) automatically reads both root `.env` and `backend/.env`.)*
 
 ### 2. Start Services via Docker Compose
 
@@ -29,10 +42,10 @@ docker compose up --build
 
 | Service | URL | Description |
 |---|---|---|
-| **Frontend Dashboard** | http://localhost:5173 *(or 3000 in Docker)* | Glassmorphic React 18 UI with 3D Globe & World Map |
+| **Frontend Dashboard** | http://localhost:5173 *(or 3000 in Docker)* | Ember Ledger React 18 UI with 3D Globe & 217-economy World Map |
 | **Backend API** | http://localhost:8000 | FastAPI REST API & Analytical Endpoints |
 | **Swagger Interactive Docs** | http://localhost:8000/docs | OpenAPI schema & endpoint test console |
-| **PostgreSQL Database** | localhost:5432 (db: `trade_db`) | Relational database with 13 tables & 6 views |
+| **PostgreSQL Database** | localhost:5432 (db: `trade_db`) | Relational database with 13 tables, 6 views, 4 functions & 4 triggers |
 
 ---
 
@@ -40,7 +53,7 @@ docker compose up --build
 
 **Database Setup:**
 ```powershell
-# Create database and apply DDL schema, views, stored functions, triggers, and comprehensive datasets
+# Create database and apply DDL schema, views, stored functions, triggers, and baseline seed data
 psql -U postgres -c "CREATE DATABASE trade_db;"
 psql -U postgres -d trade_db -f database/schema.sql
 psql -U postgres -d trade_db -f database/views.sql
@@ -69,9 +82,21 @@ npm install
 npm run dev
 ```
 
-**ETL Pipeline (Load Standardized CSV Datasets):**
+**Multi-Source Real-Data ETL Pipeline (`etl/ingest_real_data.py`):**
 ```powershell
-# Ingest bilateral trade facts & statutory tariffs from data/
+# Sync all 217 sovereign economies from World Bank + ingest live UN Comtrade bilateral flows
+& "backend\.venv\Scripts\python.exe" etl/ingest_real_data.py --sync-countries --comtrade --years 2023 2024 --reporters USA CHN DEU IND GBR JPN BRA --max-requests 40
+
+# Ingest applied tariff rates from World Bank WITS (fast tradestats mode)
+& "backend\.venv\Scripts\python.exe" etl/ingest_real_data.py --wits-tariffs --wits-source tradestats --years 2022 2023 --reporters USA CHN DEU IND GBR JPN BRA
+
+# Or ingest bulk CEPII BACI ZIP/CSV bilateral trade archives (HS4/HS6 aggregation)
+& "backend\.venv\Scripts\python.exe" etl/ingest_real_data.py --baci-file auto --hs-digits 4
+```
+
+**CSV Batch Loader (`etl/load_postgres.py`):**
+```powershell
+# Ingest standardized CSV datasets from data/
 & "backend\.venv\Scripts\python.exe" etl/load_postgres.py --file data/trade_data.csv --type trade
 & "backend\.venv\Scripts\python.exe" etl/load_postgres.py --file data/tariff_data.csv --type tariff
 ```
@@ -193,7 +218,7 @@ Captures granular bilateral merchandise trade flows normalized to USD.
 | `reporter_country_id`| `INT` | **NOT NULL, REFERENCES** `country(country_id)` | Economy reporting the trade statistics |
 | `partner_country_id` | `INT` | **NOT NULL, REFERENCES** `country(country_id)` | Counterparty economy in the trade transaction |
 | `product_id` | `INT` | **NOT NULL, REFERENCES** `product(product_id)` | Traded commodity classification (HS) |
-| `period_year` | `SMALLINT` | **NOT NULL**, `CHECK (period_year BETWEEN 1900 AND 2100)` | Observation calendar year (2018–2023) |
+| `period_year` | `SMALLINT` | **NOT NULL**, `CHECK (period_year BETWEEN 1900 AND 2100)` | Observation calendar year (e.g. 2018–2024) |
 | `flow_direction` | `VARCHAR(10)` | **NOT NULL**, `CHECK IN ('IMPORT','EXPORT')` | Trade direction from reporter's viewpoint |
 | `trade_value_usd` | `NUMERIC(20,4)`| **NOT NULL**, `CHECK (trade_value_usd >= 0)` | Customs valuation in USD (FOB for exports, CIF for imports) |
 | `quantity` | `NUMERIC(20,4)`| Nullable | Physical quantity traded |
@@ -411,7 +436,7 @@ Maintains a tamper-evident audit log for compliance. Populated automatically by 
 
 ## Embedded Columnar OLAP Engine (DuckDB 2.0)
 
-In addition to PostgreSQL's OLTP transactional core, the backend includes an embedded in-memory **DuckDB 2.0** analytical engine ([`backend/app/db/duckdb_service.py`](file:///d:/DBMS%20Project/backend/app/db/duckdb_service.py)):
+In addition to PostgreSQL's OLTP transactional core, the backend includes an embedded in-memory **DuckDB 2.0** analytical engine ([backend/app/db/duckdb_service.py](backend/app/db/duckdb_service.py)):
 
 - **Columnar Tables:**
   - `dim_country`: Columnar country dimension cache.
@@ -421,7 +446,7 @@ In addition to PostgreSQL's OLTP transactional core, the backend includes an emb
   - Calculates the **Herfindahl-Hirschman Market Concentration Index (HHI)** for national import dependency:
     $$\text{HHI} = \sum_{i=1}^n (\text{Market Share}_i \times 100)^2$$
   - Sub-15 millisecond execution over thousands of rows using SIMD vectorization.
-  - Synced dynamically from PostgreSQL via `POST /api/olap/sync` or the Admin Dashboard.
+  - Synced automatically on OLAP requests (`/api/olap/status`, `/api/olap/concentration`) or explicitly via `POST /api/olap/sync`.
 
 ---
 
@@ -430,66 +455,84 @@ In addition to PostgreSQL's OLTP transactional core, the backend includes an emb
 ```
 DBMS Project/
 ├── README.md                           ← System documentation & schema specification
-├── docker-compose.yml                  ← Multi-container orchestration
+├── DEPLOYMENT.md                       ← Neon + Render + Vercel deployment guide
+├── render.yaml                         ← Render Blueprint config for FastAPI backend
+├── neon.ts                             ← Neon CLI branch retention configuration
+├── package.json                        ← Root Neon CLI config dependencies (@neon/config, @neon/env)
+├── docker-compose.yml                  ← Multi-container local orchestration
 ├── .env.example                        ← Template environment configuration
 ├── run_backend.ps1                     ← Quick PowerShell launcher for FastAPI
 ├── run_frontend.ps1                    ← Quick PowerShell launcher for React
-├── data/                               ← Standardized offline datasets
-│   ├── countries.csv                   ← 30 sovereign economies dimension
+├── docs/                               ← Project presentation (HTML & PDF)
+├── data/                               ← Standardized offline CSV datasets
+│   ├── countries.csv                   ← 217 sovereign economies dimension
 │   ├── products.csv                    ← 20 HS2017 commodity categories
-│   ├── trade_data.csv                  ← 2,056 bilateral trade observations (2018-2023)
+│   ├── trade_data.csv                  ← 2,056 bilateral trade observations
 │   └── tariff_data.csv                 ← 1,230 statutory & preferential tariff schedules
 ├── database/
 │   ├── schema.sql                      ← DDL: 13 3NF normalized tables with constraints & indexes
 │   ├── views.sql                       ← 6 analytical SQL views
-│   ├── functions.sql                   ← 4 stored procedures (atomic simulation, lookups)
+│   ├── functions.sql                   ← 4 stored functions (atomic simulation, lookups, YoY)
 │   ├── triggers.sql                    ← Audit trail & updated_at trigger logic
 │   ├── comprehensive_trade_data.sql    ← Comprehensive SQL dataset seed
 │   ├── seed_reference_data.sql         ← Baseline seed data
-│   └── analytics_queries.sql           ← 12 complex analytical queries portfolio
+│   ├── analytics_queries.sql           ← 12 complex analytical queries portfolio
+│   └── migrations/                     ← Schema migration scripts
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                     ← FastAPI application entry point & CORS
-│   │   ├── core/config.py              ← Environment configuration & settings
+│   │   ├── main.py                     ← FastAPI application entry point, health & CORS
+│   │   ├── core/config.py              ← Environment settings (root & backend .env support)
 │   │   ├── db/database.py              ← SQLAlchemy engine & session factory
 │   │   ├── db/models.py                ← ORM models mirroring PostgreSQL schema
 │   │   ├── db/duckdb_service.py        ← DuckDB 2.0 in-memory OLAP & HHI engine
+│   │   ├── schemas/schemas.py          ← Pydantic request/response schemas
 │   │   ├── api/reference.py            ← /countries, /products endpoints
 │   │   ├── api/trade.py                ← /trade, /analytics/* endpoints
 │   │   ├── api/tariffs.py              ← /tariffs effective lookup
 │   │   ├── api/scenarios.py            ← /scenarios, /runs, /compare
-│   │   ├── api/olap.py                 ← /olap/sync, /olap/concentration
-│   │   └── api/admin.py                ← /admin/ingestion-batches, DB stats
+│   │   ├── api/olap.py                 ← /olap/status, /olap/sync, /olap/concentration
+│   │   └── api/admin.py                ← /admin/ingestion-batches
 │   ├── Dockerfile
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
-│   │   ├── App.tsx                     ← React router & main glassmorphism layout
+│   │   ├── App.tsx                     ← React router & Ember Ledger sidebar layout
+│   │   ├── main.tsx                    ← React entry point & TanStack Query provider
+│   │   ├── theme.css                   ← Ember Ledger dark palette & typography
+│   │   ├── index.css                   ← Global base styles & layout utilities
 │   │   ├── components/
+│   │   │   ├── Icons.tsx               ← Vector UI icons
+│   │   │   ├── SidebarIcons.tsx        ← Navigation vector icons
+│   │   │   ├── TradeGlobe.tsx          ← Interactive Three.js 3D trade globe
 │   │   │   ├── InteractiveBackground.tsx ← Canvas particle grid animation
-│   │   │   └── worldMapData.ts         ← Metadata for 30 economies & TopoJSON aliases
+│   │   │   └── worldMapData.ts         ← Country metadata, TopoJSON numeric map & API resolver
 │   │   ├── pages/
-│   │   │   ├── WorldMap.tsx            ← 3D Globe & 2D Map with Geodesic Laser Arcs
+│   │   │   ├── Home.tsx                ← Command Globe landing overview
+│   │   │   ├── WorldMap.tsx            ← 3D Globe & 2D World Map across 217 economies
 │   │   │   ├── Dashboard.tsx           ← Macroeconomic trade balance & partner rankings
 │   │   │   ├── TradeExplorer.tsx       ← Paginated bilateral trade observations browser
 │   │   │   ├── TariffHistory.tsx       ← Chronological tariff schedule inspection
 │   │   │   ├── Simulator.tsx           ← What-if scenario builder & model execution
 │   │   │   ├── ScenarioComparison.tsx  ← Cross-scenario economic delta visualizer
 │   │   │   └── AdminPage.tsx           ← ETL batch tracking, DuckDB OLAP & HHI calculator
-│   │   └── api/client.ts               ← Axios HTTP client
+│   │   └── api/client.ts               ← Axios HTTP client (VITE_API_URL normalized)
 │   ├── public/
-│   │   └── countries-110m.json          ← Natural Earth 110m sovereign TopoJSON
+│   │   └── countries-110m.json         ← Natural Earth 110m sovereign TopoJSON
+│   ├── vercel.json                     ← Vercel Vite build & SPA rewrite config
 │   ├── package.json
 │   ├── vite.config.ts
 │   ├── Dockerfile
 │   └── nginx.conf
 ├── etl/
+│   ├── ingest_real_data.py             ← Multi-source ETL (World Bank, UN Comtrade, BACI, WITS)
 │   ├── load_postgres.py                ← CSV → PostgreSQL batch-tracked ETL pipeline
 │   ├── export_datasets_to_csv.py       ← Exports database tables to data/ CSV files
 │   ├── generate_comprehensive_datasets.py ← Programmatic macroeconomic matrix builder
 │   └── requirements.txt
 └── tests/
-    └── sql_integrity_tests.sql         ← 10 SQL constraint verification tests
+    ├── test_ingest_real_data.py        ← 6 unit tests for ETL parsers & TopoJSON map coverage
+    ├── fixtures/                       ← Sample World Bank, Comtrade, BACI & WITS test fixtures
+    └── sql_integrity_tests.sql         ← 10 SQL constraint, rollback & audit trigger tests
 ```
 
 ---
@@ -498,46 +541,54 @@ DBMS Project/
 
 | Method | Endpoint | Description |
 |---|---|---|
+| `GET` | `/` | Root service banner & version info |
+| `GET` | `/health` | Health check endpoint (`{"status": "ok"}`) |
 | `GET` | `/api/countries` | List & filter sovereign economies by name or ISO3 |
+| `GET` | `/api/countries/{country_id}` | Retrieve a single country by ID |
 | `GET` | `/api/products` | Search Harmonized System products by code or chapter |
+| `GET` | `/api/products/{product_id}` | Retrieve a single product by ID |
 | `GET` | `/api/trade` | Paginated & filtered bilateral trade observation records |
 | `POST` | `/api/trade` | Ingest a new trade observation with constraint validation |
 | `GET` | `/api/analytics/top-partners` | Ranked trade partners using SQL window functions |
 | `GET` | `/api/analytics/trade-balance` | Multi-year annual exports, imports, and net balance |
 | `GET` | `/api/analytics/yoy-growth` | Year-over-year trade growth via stored procedure |
-| `GET` | `/api/tariffs` | Effective-dated applied tariff schedule lookup |
+| `GET` | `/api/tariffs` | Effective-dated applied tariff schedule lookup (`importer_id`, `product_id` required) |
 | `POST` | `/api/scenarios` | Create a new what-if policy scenario (atomic transaction) |
 | `GET` | `/api/scenarios` | List registered policy scenarios |
-| `GET` | `/api/scenarios/{id}` | Retrieve scenario details and proposed tariff changes |
-| `GET` | `/api/scenarios/{id}/validate` | Run pre-flight checks using `validate_scenario()` |
-| `POST` | `/api/scenarios/{id}/runs` | Execute simulation atomically via `run_tariff_scenario()` |
-| `GET` | `/api/scenarios/{id}/runs` | List simulation run history for a scenario |
+| `GET` | `/api/scenarios/{scenario_id}` | Retrieve scenario details and proposed tariff changes |
+| `GET` | `/api/scenarios/{scenario_id}/validate` | Run pre-flight checks using `validate_scenario()` |
+| `POST` | `/api/scenarios/{scenario_id}/runs` | Execute simulation atomically via `run_tariff_scenario()` |
+| `GET` | `/api/scenarios/{scenario_id}/runs` | List simulation run history for a scenario |
 | `GET` | `/api/runs/{run_id}/results` | Retrieve granular corridor-level economic results ($M_1, R_1$) |
 | `GET` | `/api/scenarios/compare?run_ids=1,2` | Side-by-side comparative analysis of multiple runs |
 | `GET` | `/api/olap/status` | DuckDB in-memory OLAP status and cache stats |
 | `POST` | `/api/olap/sync` | Synchronize PostgreSQL rows into DuckDB columnar tables |
 | `GET` | `/api/olap/concentration` | Calculate Herfindahl-Hirschman Market Concentration Index (HHI) |
 | `GET` | `/api/admin/ingestion-batches` | ETL batch status, record counts, and rejection rates |
-| `GET` | `/api/admin/db-stats` | Live PostgreSQL table row counts and evidence metrics |
 
 ---
 
-## Running SQL Constraint Tests
+## Testing & Verification
 
-Verify referential integrity and constraint enforcement with the automated test suite:
+### 1. Python ETL & Map Coverage Unit Tests
+```powershell
+& "backend\.venv\Scripts\python.exe" -m unittest tests/test_ingest_real_data.py -v
+```
+Covers 6 automated test cases: World Bank country parsing, UN Comtrade record filtering, BACI ZIP HS6->HS4 aggregation, WITS XML/SDMX tariff parsing, missing BACI archive handling, and TopoJSON numeric ID coverage in [worldMapData.ts](frontend/src/components/worldMapData.ts).
 
+### 2. SQL Constraint, Transaction & Trigger Integrity Tests
 ```bash
 psql -U postgres -d trade_db -f tests/sql_integrity_tests.sql
 ```
 
-Expected output: 10 `NOTICE` lines each verifying `TEST N PASSED`:
-1. `TEST 1 PASSED: ISO3 length check enforced.`
-2. `TEST 2 PASSED: ISO3 format regex check enforced.`
-3. `TEST 3 PASSED: Non-empty HS code check enforced.`
-4. `TEST 4 PASSED: Unique product code-version check enforced.`
-5. `TEST 5 PASSED: Circular trade check enforced (reporter <> partner).`
-6. `TEST 6 PASSED: Non-negative trade value check enforced.`
-7. `TEST 7 PASSED: Non-negative tariff rate check enforced.`
-8. `TEST 8 PASSED: Tariff policy dates check enforced (effective_to > effective_from).`
-9. `TEST 9 PASSED: Unique trade observation business key enforced.`
-10. `TEST 10 PASSED: Tariff policy audit trigger fired and recorded in tariff_audit.`
+Expected output: 10 `NOTICE` lines verifying constraint enforcement, atomic rollback, and audit triggers:
+1. `TEST 1 PASSED: FK violation caught for invalid reporter_country_id`
+2. `TEST 2 PASSED: Check constraint caught negative trade_value_usd`
+3. `TEST 3 PASSED: Check constraint caught invalid flow_direction TRANSIT`
+4. `TEST 4 PASSED: Unique constraint prevented duplicate trade observation`
+5. `TEST 5 PASSED: Check constraint caught effective_to <= effective_from`
+6. `TEST 6 PASSED: Check constraint caught negative tariff_rate`
+7. `TEST 7 PASSED: FK violation caught for nonexistent scenario_id`
+8. `TEST 8 PASSED: Transaction rolled back — no partial scenario rows exist`
+9. `TEST 9 PASSED: Audit trigger wrote 2 rows for insert+update`
+10. `TEST 10 PASSED: Check constraint prevented reporter == partner`
