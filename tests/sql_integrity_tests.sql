@@ -66,7 +66,7 @@ BEGIN
         INSERT INTO trade_observation
             (reporter_country_id, partner_country_id, product_id,
              period_year, flow_direction, trade_value_usd, source_id)
-        VALUES (1, 2, 1, 2020, 'EXPORT', 99999.00, 1);
+        VALUES (1, 2, 1, 2020, 'IMPORT', 99999.00, 1);
         RAISE EXCEPTION 'TEST 4 FAILED: Expected UNIQUE violation but row was inserted';
     EXCEPTION WHEN unique_violation THEN
         RAISE NOTICE 'TEST 4 PASSED: Unique constraint prevented duplicate trade observation';

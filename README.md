@@ -455,6 +455,8 @@ In addition to PostgreSQL's OLTP transactional core, the backend includes an emb
 ```
 DBMS Project/
 ├── README.md                           ← System documentation & schema specification
+├── DEMO_VIDEO_SCRIPT.md                ← Alternating 2-member DBMS demo video script
+├── report_queries.sql                  ← Ready-to-paste SQL queries for psql demo & report
 ├── DEPLOYMENT.md                       ← Neon + Render + Vercel deployment guide
 ├── render.yaml                         ← Render Blueprint config for FastAPI backend
 ├── neon.ts                             ← Neon CLI branch retention configuration
@@ -463,7 +465,6 @@ DBMS Project/
 ├── .env.example                        ← Template environment configuration
 ├── run_backend.ps1                     ← Quick PowerShell launcher for FastAPI
 ├── run_frontend.ps1                    ← Quick PowerShell launcher for React
-├── docs/                               ← Project presentation (HTML & PDF)
 ├── data/                               ← Standardized offline CSV datasets
 │   ├── countries.csv                   ← 217 sovereign economies dimension
 │   ├── products.csv                    ← 20 HS2017 commodity categories
@@ -476,8 +477,7 @@ DBMS Project/
 │   ├── triggers.sql                    ← Audit trail & updated_at trigger logic
 │   ├── comprehensive_trade_data.sql    ← Comprehensive SQL dataset seed
 │   ├── seed_reference_data.sql         ← Baseline seed data
-│   ├── analytics_queries.sql           ← 12 complex analytical queries portfolio
-│   └── migrations/                     ← Schema migration scripts
+│   └── analytics_queries.sql           ← 12 complex analytical queries portfolio
 ├── backend/
 │   ├── app/
 │   │   ├── main.py                     ← FastAPI application entry point, health & CORS

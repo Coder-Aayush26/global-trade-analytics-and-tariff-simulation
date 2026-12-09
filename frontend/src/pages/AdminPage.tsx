@@ -66,7 +66,7 @@ export default function AdminPage() {
       title: 'Materialized & Standard Views',
       badge: '6 Core Views',
       color: '#ffc24b',
-      desc: 'Standardized query abstractions: v_trade_summary, v_trade_balance, v_active_tariffs, v_top_partners, and v_scenario_run_summary.',
+      desc: 'Standardized query abstractions: vw_country_year_trade_balance, vw_top_trade_partners, vw_product_trade_summary, vw_tariff_history, vw_scenario_latest_run, and vw_scenario_comparison.',
     },
     {
       title: 'PL/pgSQL Stored Functions',
